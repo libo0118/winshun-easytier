@@ -6,7 +6,7 @@
     "zh": "EasyTier 异地组网",
     "en": "EasyTier Mesh"
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minWinShun": "0.25.0",
   "description": {
     "zh": "原生 EasyTier 异地组网与内嵌管理面板插件：支持多组网实例管理、节点/路由实时监控、原始 TOML 编辑、远程配置服务器对接与系统托盘快捷启停。",

@@ -81,7 +81,7 @@ public:
     bool busy() const { return m_pendingTasks > 0; }
     bool ffiLoaded() const { return m_ffi.isLoaded(); }
     QString ffiErrorText() const { return m_ffiErrorText; }
-    QString appVersion() const { return QStringLiteral("0.1.0"); }
+    QString appVersion() const { return QStringLiteral("0.1.1"); }
     QString coreVersionText() const;
     QString selectedInstanceId() const { return m_selectedInstanceId; }
     QVariantMap selectedProfile() const;
@@ -151,6 +151,7 @@ private:
     void endTask();
     void beginShutdown();
     bool ensureWindow();
+    void releaseWindowResources();
     void startShowTriggerWatch();
     void stopShowTriggerWatch();
     void consumeShowTrigger();
@@ -220,6 +221,7 @@ private:
     std::unique_ptr<QQmlApplicationEngine> m_engine;
     QPointer<QQuickWindow> m_window;
     QTimer* m_pollTimer = nullptr;
+    QTimer* m_uiReleaseTimer = nullptr;
     QFileSystemWatcher* m_triggerWatcher = nullptr;
 
     QList<NetworkProfile> m_profiles;
