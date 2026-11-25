@@ -8,7 +8,11 @@ param(
 
     [string]$PrebuiltDir = "",
 
-    [string]$WorkDir = ""
+    [string]$ReleaseManifest = "",
+
+    [string]$WorkDir = "",
+
+    [switch]$ForceBuild
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,7 +41,7 @@ function Test-AllFilesPresent {
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $OutDirResolved = (Resolve-Path -LiteralPath $OutDir).Path
 
-if (Test-AllFilesPresent -DirPath $PrebuiltDir) {
+if (-not $ForceBuild -and (Test-AllFilesPresent -DirPath $PrebuiltDir)) {
     $PrebuiltResolved = (Resolve-Path -LiteralPath $PrebuiltDir).Path
     Write-Host "[easytier-ffi] Prebuilt cache hit in $PrebuiltResolved"
     foreach ($name in $RequiredFiles) {
@@ -45,6 +49,66 @@ if (Test-AllFilesPresent -DirPath $PrebuiltDir) {
     }
     Write-Host "[easytier-ffi] Copied all 4 prebuilt files to $OutDirResolved"
     exit 0
+}
+
+if (-not $ForceBuild -and -not [string]::IsNullOrWhiteSpace($ReleaseManifest) -and (Test-Path -LiteralPath $ReleaseManifest -PathType Leaf)) {
+    $manifest = Get-Content -LiteralPath $ReleaseManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($manifest.tag -eq $Tag -and -not [string]::IsNullOrWhiteSpace($manifest.url) -and -not [string]::IsNullOrWhiteSpace($manifest.sha256)) {
+        $expectedSha = $manifest.sha256.Trim().ToLowerInvariant()
+        $tempRoot = if (-not [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { $env:RUNNER_TEMP } else { [System.IO.Path]::GetTempPath() }
+        $zipPath = Join-Path $tempRoot "easytier-ffi-$Tag-prebuilt.zip"
+        $extractDir = Join-Path $tempRoot "easytier-ffi-$Tag-extract"
+        if (Test-Path -LiteralPath $extractDir) {
+            Remove-Item -LiteralPath $extractDir -Recurse -Force
+        }
+        New-Item -ItemType Directory -Force -Path $extractDir | Out-Null
+
+        Write-Host "[easytier-ffi] Downloading prebuilt release asset: $($manifest.url)"
+        $downloaded = $false
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+                if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+                $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+                if ($curl) {
+                    & $curl.Source -fsSL --retry 2 --connect-timeout 15 --max-time 120 -o $zipPath $manifest.url
+                    if ($LASTEXITCODE -ne 0) { throw "curl.exe failed with exit code $LASTEXITCODE" }
+                } else {
+                    Invoke-WebRequest -Uri $manifest.url -OutFile $zipPath -UseBasicParsing -TimeoutSec 120
+                }
+                $downloaded = $true
+                break
+            } catch {
+                Write-Host "[easytier-ffi] Download attempt $attempt failed: $($_.Exception.Message)"
+                if ($attempt -eq 3) { throw }
+                Start-Sleep -Seconds 2
+            }
+        }
+        if (-not $downloaded -or -not (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
+            throw "Prebuilt FFI archive missing after download: $zipPath"
+        }
+        $actualSha = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actualSha -ne $expectedSha) {
+            throw "SHA-256 mismatch for prebuilt FFI ($actualSha != $expectedSha)"
+        }
+        Write-Host "[easytier-ffi] Verified prebuilt archive SHA-256: $actualSha"
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDir -Force
+        if (-not (Test-AllFilesPresent -DirPath $extractDir)) {
+            throw "Prebuilt FFI archive missing required files in $extractDir"
+        }
+        foreach ($name in $RequiredFiles) {
+            Copy-Item -LiteralPath (Join-Path $extractDir $name) -Destination (Join-Path $OutDirResolved $name) -Force
+        }
+        if (-not [string]::IsNullOrWhiteSpace($PrebuiltDir)) {
+            New-Item -ItemType Directory -Force -Path $PrebuiltDir | Out-Null
+            $PrebuiltResolved = (Resolve-Path -LiteralPath $PrebuiltDir).Path
+            foreach ($name in $RequiredFiles) {
+                Copy-Item -LiteralPath (Join-Path $extractDir $name) -Destination (Join-Path $PrebuiltResolved $name) -Force
+            }
+            Write-Host "[easytier-ffi] Cached 4 release files in $PrebuiltResolved"
+        }
+        Write-Host "[easytier-ffi] Ready from prebuilt GitHub Release (skipped Rust build)"
+        exit 0
+    }
 }
 
 $CloneBase = if (-not [string]::IsNullOrWhiteSpace($WorkDir)) {

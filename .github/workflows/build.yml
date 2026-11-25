@@ -6,6 +6,12 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      rebuild_ffi:
+        description: "忽略预编译 Release，从 EasyTier 源码重新编译 easytier_ffi.dll"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -43,24 +49,51 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/easytier-ffi-prebuilt/v2.7.1
-          key: easytier-ffi-v2.7.1-win64-msvc-v1
+          key: easytier-ffi-${{ hashFiles('ci/ffi-release.json') }}
 
-      - name: 安装 Rust 1.95 工具链（仅 FFI 缓存未命中时）
-        if: steps.ffi-cache.outputs.cache-hit != 'true'
+      - name: 判定是否需要从源码编译 FFI
+        id: ffi-mode
+        shell: pwsh
+        env:
+          REBUILD_FFI: ${{ inputs.rebuild_ffi }}
+        run: |
+          $needRust = $false
+          if ($env:REBUILD_FFI -eq "true") {
+              $needRust = $true
+          } elseif (-not (Test-Path -LiteralPath "ci/ffi-release.json")) {
+              $needRust = $true
+          } else {
+              $m = Get-Content -LiteralPath "ci/ffi-release.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+              if ([string]::IsNullOrWhiteSpace($m.url) -or [string]::IsNullOrWhiteSpace($m.sha256)) {
+                  $needRust = $true
+              }
+          }
+          "need_rust=$($needRust.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "[ffi-mode] cache-hit=${{ steps.ffi-cache.outputs.cache-hit }} need_rust=$needRust"
+
+      - name: 安装 Rust 1.95 工具链（仅需源码编译 FFI 时）
+        if: steps.ffi-cache.outputs.cache-hit != 'true' && steps.ffi-mode.outputs.need_rust == 'true'
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.95"
 
-      - name: 安装 protoc 35.1（仅 FFI 缓存未命中时）
-        if: steps.ffi-cache.outputs.cache-hit != 'true'
+      - name: 安装 protoc 35.1（仅需源码编译 FFI 时）
+        if: steps.ffi-cache.outputs.cache-hit != 'true' && steps.ffi-mode.outputs.need_rust == 'true'
         uses: arduino/setup-protoc@v3
         with:
           version: "35.1"
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 构建或复用 EasyTier FFI 与驱动依赖
+      - name: 准备 EasyTier FFI 与驱动依赖
         shell: pwsh
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ci/build_easytier_ffi.ps1 -Tag "v2.7.1" -OutDir "${{ runner.temp }}/easytier-ffi" -PrebuiltDir "${{ runner.temp }}/easytier-ffi-prebuilt/v2.7.1"
+        env:
+          REBUILD_FFI: ${{ inputs.rebuild_ffi }}
+        run: |
+          if ($env:REBUILD_FFI -eq "true") {
+              pwsh -NoProfile -ExecutionPolicy Bypass -File ci/build_easytier_ffi.ps1 -Tag "v2.7.1" -OutDir "${{ runner.temp }}/easytier-ffi" -PrebuiltDir "${{ runner.temp }}/easytier-ffi-prebuilt/v2.7.1" -ForceBuild
+          } else {
+              pwsh -NoProfile -ExecutionPolicy Bypass -File ci/build_easytier_ffi.ps1 -Tag "v2.7.1" -OutDir "${{ runner.temp }}/easytier-ffi" -PrebuiltDir "${{ runner.temp }}/easytier-ffi-prebuilt/v2.7.1" -ReleaseManifest "ci/ffi-release.json"
+          }
 
       - name: 编译 EasyTierPlugin 并运行单元测试
         shell: pwsh
