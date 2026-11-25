@@ -1,0 +1,93 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LingCore/WinShun-plugins/main/schema/plugin.schema.json",
+  "manifest": 1,
+  "id": "libo0118.easytier",
+  "name": {
+    "zh": "EasyTier 异地组网",
+    "en": "EasyTier Mesh"
+  },
+  "version": "0.1.0",
+  "minWinShun": "0.25.0",
+  "description": {
+    "zh": "原生 EasyTier 异地组网与内嵌管理面板插件：支持多组网实例管理、节点/路由实时监控、原始 TOML 编辑、远程配置服务器对接与系统托盘快捷启停。",
+    "en": "Native EasyTier mesh networking plugin with embedded control panel: manage multiple mesh instances, inspect live peers and routes, edit raw TOML, connect remote config servers, and toggle via system tray."
+  },
+  "author": "libo0118",
+  "homepage": "https://github.com/libo0118/winshun-easytier",
+  "license": "MIT",
+  "icon": "icon.png",
+  "runtime": {
+    "mode": "resident",
+    "program": "EasyTierPlugin.exe",
+    "qt": "host",
+    "qtVersion": "6.12.0",
+    "start": "eager",
+    "sandbox": "normal",
+    "timeoutMs": 3000,
+    "debounceMs": 0,
+    "idleExitSec": 0,
+    "memoryMB": 512,
+    "encoding": "utf-8"
+  },
+  "permissions": [
+    "ui",
+    "elevated",
+    "network",
+    "network:listen",
+    "notifications"
+  ],
+  "trayMenu": {
+    "zh": "EasyTier 异地组网",
+    "en": "EasyTier Mesh"
+  },
+  "settingsWindow": true,
+  "commands": [
+    {
+      "id": "et",
+      "keyword": ["et", "easytier", "组网", "异地组网", "vpn", "mesh"],
+      "title": {
+        "zh": "EasyTier 异地组网",
+        "en": "EasyTier Mesh"
+      },
+      "description": {
+        "zh": "查看并启停 EasyTier 异地组网实例，监控对等节点或打开管理面板",
+        "en": "Inspect and toggle EasyTier mesh instances, monitor peers, or open the management panel"
+      },
+      "hint": {
+        "zh": "输入组网名称、虚拟 IP 或关键词筛选；Enter 执行选中操作，Shift+Enter 打开管理界面",
+        "en": "Type network name, virtual IP, or keyword to filter; Enter runs action, Shift+Enter opens panel"
+      },
+      "icon": "ph:share-network",
+      "mode": "list",
+      "actions": [
+        {
+          "id": "default",
+          "title": {
+            "zh": "执行",
+            "en": "Run"
+          },
+          "key": "Enter"
+        },
+        {
+          "id": "open-panel",
+          "title": {
+            "zh": "打开管理界面",
+            "en": "Open Panel"
+          },
+          "key": "Shift+Enter"
+        }
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "autoStartSaved",
+      "type": "bool",
+      "title": {
+        "zh": "启动时自动恢复已启用的组网实例",
+        "en": "Auto-start enabled mesh networks on launch"
+      },
+      "default": true
+    }
+  ]
+}
