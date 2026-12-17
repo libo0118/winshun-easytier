@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/EasyTierModels.h"
+#include "core/LanDetector.h"
 #include "ffi/EasyTierFfiBridge.h"
 #include "ui/EventListModel.h"
 #include "ui/NetworkListModel.h"
@@ -63,6 +64,14 @@ class AppController : public QObject {
     Q_PROPERTY(bool dialogOpen READ dialogOpen WRITE setDialogOpen NOTIFY dialogOpenChanged)
     Q_PROPERTY(bool autoStartSaved READ autoStartSaved NOTIFY settingsChanged)
     Q_PROPERTY(QString dataDirPath READ dataDirPath NOTIFY settingsChanged)
+    Q_PROPERTY(bool autoBypassMode READ autoBypassMode NOTIFY autoBypassChanged)
+    Q_PROPERTY(QVariantMap autoBypassSettings READ autoBypassSettings NOTIFY autoBypassChanged)
+    Q_PROPERTY(QString autoBypassOverride READ autoBypassOverride NOTIFY autoBypassChanged)
+    Q_PROPERTY(QString autoBypassState READ autoBypassState NOTIFY autoBypassChanged)
+    Q_PROPERTY(QString autoBypassReason READ autoBypassReason NOTIFY autoBypassChanged)
+    Q_PROPERTY(bool autoBypassStandby READ autoBypassStandby NOTIFY autoBypassChanged)
+    Q_PROPERTY(bool autoBypassProbing READ autoBypassProbing NOTIFY autoBypassChanged)
+    Q_PROPERTY(QVariantMap detectedNetworkInfo READ detectedNetworkInfo NOTIFY autoBypassChanged)
 
 public:
     explicit AppController(
@@ -81,7 +90,7 @@ public:
     bool busy() const { return m_pendingTasks > 0; }
     bool ffiLoaded() const { return m_ffi.isLoaded(); }
     QString ffiErrorText() const { return m_ffiErrorText; }
-    QString appVersion() const { return QStringLiteral("0.1.1"); }
+    QString appVersion() const { return QStringLiteral("0.2.0"); }
     QString coreVersionText() const;
     QString selectedInstanceId() const { return m_selectedInstanceId; }
     QVariantMap selectedProfile() const;
@@ -99,6 +108,14 @@ public:
     bool dialogOpen() const { return m_dialogOpen; }
     bool autoStartSaved() const { return m_autoStartSaved; }
     QString dataDirPath() const { return m_dataDir; }
+    bool autoBypassMode() const { return m_autoBypassMode; }
+    QVariantMap autoBypassSettings() const { return m_autoBypass.toVariantMap(); }
+    QString autoBypassOverride() const { return m_autoBypassOverride; }
+    QString autoBypassState() const { return m_autoBypassState; }
+    QString autoBypassReason() const { return m_autoBypassReason; }
+    bool autoBypassStandby() const { return m_autoBypassStandby; }
+    bool autoBypassProbing() const { return m_autoBypassProbing; }
+    QVariantMap detectedNetworkInfo() const { return m_lastNetEnv.toVariantMap(); }
 
     Q_INVOKABLE void selectNetwork(const QString& instanceId);
     Q_INVOKABLE void createNetwork();
@@ -127,6 +144,12 @@ public:
     Q_INVOKABLE void showWindow();
     Q_INVOKABLE void hideWindow();
     Q_INVOKABLE void setDialogOpen(bool open);
+    Q_INVOKABLE void setAutoBypassMode(bool enabled);
+    Q_INVOKABLE void saveAutoBypassSettings(const QVariantMap& cfg);
+    Q_INVOKABLE void setAutoBypassOverride(const QString& mode);
+    Q_INVOKABLE void triggerAutoBypassCheckNow(bool forceProbe = true);
+    Q_INVOKABLE void addTrustedGatewayMac(const QString& mac);
+    Q_INVOKABLE void addTrustedSsid(const QString& ssid);
 
 signals:
     void busyChanged();
@@ -139,6 +162,7 @@ signals:
     void shuttingDownChanged();
     void dialogOpenChanged();
     void settingsChanged();
+    void autoBypassChanged();
     void vpnPortalReady(const QVariantMap& summary);
     void profileSaved(bool ok, const QString& message);
     void openConfigTabRequested();
@@ -165,6 +189,13 @@ private:
     void loadRemoteConfig();
     void saveRemoteConfig() const;
     void ensureRemoteMachineId();
+    void loadAutoBypassSettings();
+    void saveAutoBypassSettingsToDisk() const;
+    void syncNetworkWatcherState();
+    void scheduleAutoBypassCheck(int delayMs);
+    void evaluateAutoBypassAsync(bool notifyOnChange, bool forceProbe);
+    void pauseForStandbyInternal(bool notifyUser);
+    void resumeFromStandbyInternal(bool notifyUser);
 
     int findProfileIndexById(const QString& instanceId) const;
     int findProfileIndexByName(const QString& instanceName, const QString& excludeId = {}) const;
@@ -227,6 +258,23 @@ private:
     QList<NetworkProfile> m_profiles;
     QMap<QString, NetworkRuntimeInfo> m_runtimes;
     RemoteConfigServerSettings m_remoteConfig;
+    AutoBypassSettings m_autoBypass;
+    NetworkEnvironmentSnapshot m_lastNetEnv;
+    bool m_autoBypassMode = false;
+    bool m_autoBypassStandby = false;
+    bool m_autoBypassProbing = false;
+    QString m_autoBypassOverride = QStringLiteral("auto");
+    QString m_autoBypassState = QStringLiteral("disabled");
+    QString m_autoBypassReason = QStringLiteral("未启用智能内网避让");
+    int m_noNetRetryCount = 0;
+    qint64 m_lastSelfTransitionMs = 0;
+    bool m_autoBypassProbeQueued = false;
+    bool m_autoBypassQueuedNotify = false;
+    bool m_autoBypassQueuedForce = false;
+    std::unique_ptr<NetworkChangeWatcher> m_netWatcher;
+    QTimer* m_netDebounceTimer = nullptr;
+    QTimer* m_netRetryTimer = nullptr;
+    QTimer* m_netPeriodicTimer = nullptr;
 
     std::atomic<bool> m_pollInFlight{false};
     std::mutex m_queueMutex;

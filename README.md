@@ -7,6 +7,7 @@
 - **多组网实例全生命周期管理**：支持新增、编辑、启停、删除与持久化多个 EasyTier 组网配置，兼容向导表单与原始 TOML 编辑切换。
 - **实时节点与事件监控**：周期性采集 `collect_network_infos` 状态，展示虚拟 IPv4、对等节点（Peers）、延迟、NAT 类型与组网事件流。
 - **远程配置服务器客户端**：支持对接 EasyTier Config Server（`start_config_server_client` / `stop_config_server_client`），集中下发并托管远端组网。
+- **局域网智能避让（按需自动启停）**：监听 Windows 网卡与路由变化，通过 `IP_UNICAST_IF` 强制走物理网卡（绕过 Wintun）探测上游内网锚点，并支持可选的信任网关 MAC / Wi-Fi SSID 白名单；在公司或家里已由路由器接管 EasyTier 时自动待机，切到车间/手机热点/外网后自动拉起组网，支持三态手动覆写。
 - **搜索栏与托盘联动**：提供常驻系统托盘快捷菜单与自适应 Win顺 明暗/圆角主题的 QML 管理面板。
 
 ## 关键字与快捷操作

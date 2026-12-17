@@ -5,6 +5,7 @@
 #include <QJsonValue>
 #include <QMap>
 #include <QPair>
+#include <QRegularExpression>
 #include <QSet>
 #include <QUuid>
 #include <QVariantList>
@@ -2315,6 +2316,379 @@ VpnPortalSummary parseVpnPortalInfoJson(const QString& jsonStr)
     summary.available = !summary.vpnType.isEmpty() || !summary.listener.isEmpty()
                         || !summary.clientConfig.isEmpty() || !summary.clients.isEmpty();
     return summary;
+}
+
+
+QString normalizeMacAddress(const QString& raw)
+{
+    QString hex;
+    hex.reserve(12);
+    for (const QChar ch : raw.trimmed()) {
+        if (ch == QLatin1Char(':') || ch == QLatin1Char('-') || ch == QLatin1Char('.') || ch.isSpace()) {
+            continue;
+        }
+        const ushort u = ch.unicode();
+        const bool isHex = (u >= '0' && u <= '9') || (u >= 'a' && u <= 'f') || (u >= 'A' && u <= 'F');
+        if (!isHex) {
+            return {};
+        }
+        hex.append(ch.toLower());
+    }
+    if (hex.size() != 12 || hex == QLatin1String("000000000000") || hex == QLatin1String("ffffffffffff")) {
+        return {};
+    }
+    return QStringLiteral("%1:%2:%3:%4:%5:%6")
+        .arg(hex.mid(0, 2), hex.mid(2, 2), hex.mid(4, 2), hex.mid(6, 2), hex.mid(8, 2), hex.mid(10, 2));
+}
+
+bool parseHostPortTarget(const QString& raw, QString* outHost, quint16* outPort)
+{
+    const QString s = raw.trimmed();
+    const int colon = s.lastIndexOf(QLatin1Char(':'));
+    if (colon <= 0 || colon >= s.size() - 1) {
+        return false;
+    }
+    const QString host = s.left(colon).trimmed();
+    const QString portStr = s.mid(colon + 1).trimmed();
+    bool portOk = false;
+    const int port = portStr.toInt(&portOk);
+    if (!portOk || port <= 0 || port > 65535) {
+        return false;
+    }
+    const QStringList octets = host.split(QLatin1Char('.'));
+    if (octets.size() != 4) {
+        return false;
+    }
+    for (const QString& oct : octets) {
+        if (oct.isEmpty() || oct.size() > 3) {
+            return false;
+        }
+        bool octOk = false;
+        const int v = oct.toInt(&octOk);
+        if (!octOk || v < 0 || v > 255) {
+            return false;
+        }
+    }
+    if (outHost) {
+        *outHost = host;
+    }
+    if (outPort) {
+        *outPort = static_cast<quint16>(port);
+    }
+    return true;
+}
+
+QStringList parseFlexibleStringList(const QString& text)
+{
+    static const QRegularExpression kSep(QStringLiteral("[,;\\r\\n]+"));
+    const QStringList parts = text.split(kSep, Qt::SkipEmptyParts);
+    QStringList out;
+    QSet<QString> seen;
+    for (const QString& p : parts) {
+        const QString t = p.trimmed();
+        if (!t.isEmpty() && !seen.contains(t)) {
+            seen.insert(t);
+            out.append(t);
+        }
+    }
+    return out;
+}
+
+QVariantMap PhysicalInterfaceInfo::toVariantMap() const
+{
+    return {
+        {QStringLiteral("ifIndex"), static_cast<qulonglong>(ifIndex)},
+        {QStringLiteral("friendlyName"), friendlyName},
+        {QStringLiteral("description"), description},
+        {QStringLiteral("localIpv4"), localIpv4},
+        {QStringLiteral("gatewayIpv4"), gatewayIpv4},
+        {QStringLiteral("gatewayMac"), gatewayMac},
+        {QStringLiteral("ssid"), ssid},
+        {QStringLiteral("isWifi"), isWifi},
+    };
+}
+
+QVariantMap AnchorProbeResult::toVariantMap() const
+{
+    return {
+        {QStringLiteral("target"), target},
+        {QStringLiteral("reachable"), reachable},
+        {QStringLiteral("viaInterface"), viaInterface},
+        {QStringLiteral("latencyMs"), latencyMs},
+    };
+}
+
+QVariantMap NetworkEnvironmentSnapshot::toVariantMap() const
+{
+    QVariantList ifaceList;
+    ifaceList.reserve(interfaces.size());
+    for (const PhysicalInterfaceInfo& iface : interfaces) {
+        ifaceList.append(iface.toVariantMap());
+    }
+    QVariantList probeList;
+    probeList.reserve(probeResults.size());
+    for (const AnchorProbeResult& pr : probeResults) {
+        probeList.append(pr.toVariantMap());
+    }
+    return {
+        {QStringLiteral("interfaces"), ifaceList},
+        {QStringLiteral("probeResults"), probeList},
+        {QStringLiteral("checkedAt"), checkedAt},
+    };
+}
+
+QJsonObject AutoBypassSettings::toJson() const
+{
+    QJsonArray probes;
+    for (const QString& t : probeTargets) {
+        const QString s = t.trimmed();
+        if (!s.isEmpty()) {
+            probes.append(s);
+        }
+    }
+    QJsonArray macs;
+    for (const QString& m : trustedGatewayMacs) {
+        const QString norm = normalizeMacAddress(m);
+        if (!norm.isEmpty()) {
+            macs.append(norm);
+        }
+    }
+    QJsonArray ssids;
+    for (const QString& s : trustedSsids) {
+        const QString t = s.trimmed();
+        if (!t.isEmpty()) {
+            ssids.append(t);
+        }
+    }
+    return {
+        {QStringLiteral("enabled"), enabled},
+        {QStringLiteral("probeAllAnchors"), probeAllAnchors},
+        {QStringLiteral("probeTimeoutMs"), qBound(200, probeTimeoutMs, 3000)},
+        {QStringLiteral("debounceMs"), qBound(500, debounceMs, 10000)},
+        {QStringLiteral("probeTargets"), probes},
+        {QStringLiteral("trustedGatewayMacs"), macs},
+        {QStringLiteral("trustedSsids"), ssids},
+    };
+}
+
+AutoBypassSettings AutoBypassSettings::fromJson(const QJsonObject& obj)
+{
+    AutoBypassSettings s;
+    s.enabled = obj.value(QStringLiteral("enabled")).toBool(false);
+    s.probeAllAnchors = obj.value(QStringLiteral("probeAllAnchors")).toBool(true);
+    s.probeTimeoutMs = qBound(200, obj.value(QStringLiteral("probeTimeoutMs")).toInt(500), 3000);
+    s.debounceMs = qBound(500, obj.value(QStringLiteral("debounceMs")).toInt(1500), 10000);
+    for (const QJsonValue& v : obj.value(QStringLiteral("probeTargets")).toArray()) {
+        const QString t = v.toString().trimmed();
+        if (!t.isEmpty() && !s.probeTargets.contains(t)) {
+            s.probeTargets.append(t);
+        }
+    }
+    for (const QJsonValue& v : obj.value(QStringLiteral("trustedGatewayMacs")).toArray()) {
+        const QString norm = normalizeMacAddress(v.toString());
+        if (!norm.isEmpty() && !s.trustedGatewayMacs.contains(norm)) {
+            s.trustedGatewayMacs.append(norm);
+        }
+    }
+    for (const QJsonValue& v : obj.value(QStringLiteral("trustedSsids")).toArray()) {
+        const QString t = v.toString().trimmed();
+        if (!t.isEmpty() && !s.trustedSsids.contains(t)) {
+            s.trustedSsids.append(t);
+        }
+    }
+    return s;
+}
+
+QVariantMap AutoBypassSettings::toVariantMap() const
+{
+    return {
+        {QStringLiteral("enabled"), enabled},
+        {QStringLiteral("probeAllAnchors"), probeAllAnchors},
+        {QStringLiteral("probeTimeoutMs"), qBound(200, probeTimeoutMs, 3000)},
+        {QStringLiteral("debounceMs"), qBound(500, debounceMs, 10000)},
+        {QStringLiteral("probeTargets"), probeTargets},
+        {QStringLiteral("probeTargetsText"), probeTargets.join(QStringLiteral(", "))},
+        {QStringLiteral("trustedGatewayMacs"), trustedGatewayMacs},
+        {QStringLiteral("trustedGatewayMacsText"), trustedGatewayMacs.join(QStringLiteral(", "))},
+        {QStringLiteral("trustedSsids"), trustedSsids},
+        {QStringLiteral("trustedSsidsText"), trustedSsids.join(QStringLiteral(", "))},
+    };
+}
+
+AutoBypassSettings AutoBypassSettings::fromVariantMap(const QVariantMap& map)
+{
+    AutoBypassSettings s;
+    s.enabled = map.value(QStringLiteral("enabled"), false).toBool();
+    s.probeAllAnchors = map.value(QStringLiteral("probeAllAnchors"), true).toBool();
+    s.probeTimeoutMs = qBound(200, map.value(QStringLiteral("probeTimeoutMs"), 500).toInt(), 3000);
+    s.debounceMs = qBound(500, map.value(QStringLiteral("debounceMs"), 1500).toInt(), 10000);
+
+    QStringList rawTargets;
+    if (map.contains(QStringLiteral("probeTargetsText"))) {
+        rawTargets = parseFlexibleStringList(map.value(QStringLiteral("probeTargetsText")).toString());
+    } else {
+        rawTargets = map.value(QStringLiteral("probeTargets")).toStringList();
+    }
+    for (const QString& t : rawTargets) {
+        const QString trimmed = t.trimmed();
+        if (!trimmed.isEmpty() && !s.probeTargets.contains(trimmed)) {
+            s.probeTargets.append(trimmed);
+        }
+    }
+
+    QStringList rawMacs;
+    if (map.contains(QStringLiteral("trustedGatewayMacsText"))) {
+        rawMacs = parseFlexibleStringList(map.value(QStringLiteral("trustedGatewayMacsText")).toString());
+    } else {
+        rawMacs = map.value(QStringLiteral("trustedGatewayMacs")).toStringList();
+    }
+    for (const QString& m : rawMacs) {
+        const QString norm = normalizeMacAddress(m);
+        if (!norm.isEmpty() && !s.trustedGatewayMacs.contains(norm)) {
+            s.trustedGatewayMacs.append(norm);
+        }
+    }
+
+    QStringList rawSsids;
+    if (map.contains(QStringLiteral("trustedSsidsText"))) {
+        rawSsids = parseFlexibleStringList(map.value(QStringLiteral("trustedSsidsText")).toString());
+    } else {
+        rawSsids = map.value(QStringLiteral("trustedSsids")).toStringList();
+    }
+    for (const QString& name : rawSsids) {
+        const QString trimmed = name.trimmed();
+        if (!trimmed.isEmpty() && !s.trustedSsids.contains(trimmed)) {
+            s.trustedSsids.append(trimmed);
+        }
+    }
+    return s;
+}
+
+AutoBypassEvaluation evaluateAutoBypassDecision(
+    const AutoBypassSettings& settings,
+    const QString& overrideMode,
+    const NetworkEnvironmentSnapshot& env)
+{
+    AutoBypassEvaluation ev;
+    const QString ov = overrideMode.trimmed().toLower();
+    if (ov == QLatin1String("force_on")) {
+        ev.action = AutoBypassAction::Active;
+        ev.state = QStringLiteral("forced_on");
+        ev.reason = QStringLiteral("已手动临时强制开启 EasyTier（覆盖自动避让）");
+        return ev;
+    }
+    if (ov == QLatin1String("force_off")) {
+        ev.action = AutoBypassAction::Standby;
+        ev.state = QStringLiteral("forced_off");
+        ev.reason = QStringLiteral("已手动临时强制待机（覆盖自动避让）");
+        return ev;
+    }
+    if (!settings.enabled) {
+        ev.action = AutoBypassAction::None;
+        ev.state = QStringLiteral("disabled");
+        ev.reason = QStringLiteral("未启用智能内网避让");
+        return ev;
+    }
+    if (env.interfaces.isEmpty()) {
+        ev.action = AutoBypassAction::None;
+        ev.state = QStringLiteral("no_network");
+        ev.reason = QStringLiteral("未检测到带默认网关的物理网卡，等待网络就绪…");
+        return ev;
+    }
+
+    QSet<QString> trustedMacSet;
+    for (const QString& m : settings.trustedGatewayMacs) {
+        const QString norm = normalizeMacAddress(m);
+        if (!norm.isEmpty()) {
+            trustedMacSet.insert(norm);
+        }
+    }
+    if (!trustedMacSet.isEmpty()) {
+        for (const PhysicalInterfaceInfo& iface : env.interfaces) {
+            const QString gwMac = normalizeMacAddress(iface.gatewayMac);
+            if (!gwMac.isEmpty() && trustedMacSet.contains(gwMac)) {
+                ev.action = AutoBypassAction::Standby;
+                ev.state = QStringLiteral("standby");
+                ev.matchedDetail = QStringLiteral("网关 MAC %1 (%2)").arg(gwMac, iface.friendlyName);
+                ev.reason = QStringLiteral("命中信任网关 MAC %1（%2），上游局域网已覆盖 EasyTier，自动待机中")
+                                .arg(gwMac, iface.friendlyName);
+                return ev;
+            }
+        }
+    }
+
+    if (!settings.trustedSsids.isEmpty()) {
+        for (const PhysicalInterfaceInfo& iface : env.interfaces) {
+            if (iface.ssid.trimmed().isEmpty()) {
+                continue;
+            }
+            for (const QString& trusted : settings.trustedSsids) {
+                if (iface.ssid.compare(trusted.trimmed(), Qt::CaseInsensitive) == 0) {
+                    ev.action = AutoBypassAction::Standby;
+                    ev.state = QStringLiteral("standby");
+                    ev.matchedDetail = QStringLiteral("Wi-Fi %1").arg(iface.ssid);
+                    ev.reason = QStringLiteral("已连接信任 Wi-Fi「%1」，自动待机中").arg(iface.ssid);
+                    return ev;
+                }
+            }
+        }
+    }
+
+    QStringList validTargets;
+    for (const QString& t : settings.probeTargets) {
+        QString h;
+        quint16 p = 0;
+        if (parseHostPortTarget(t, &h, &p)) {
+            validTargets.append(QStringLiteral("%1:%2").arg(h).arg(p));
+        }
+    }
+
+    if (!validTargets.isEmpty()) {
+        QStringList hitTargets;
+        QStringList missTargets;
+        for (const QString& target : validTargets) {
+            bool hit = false;
+            for (const AnchorProbeResult& pr : env.probeResults) {
+                if (pr.target == target && pr.reachable) {
+                    hit = true;
+                    break;
+                }
+            }
+            if (hit) {
+                hitTargets.append(target);
+            } else {
+                missTargets.append(target);
+            }
+        }
+
+        const bool upstreamCovered = settings.probeAllAnchors
+            ? (hitTargets.size() == validTargets.size())
+            : (!hitTargets.isEmpty());
+
+        if (upstreamCovered) {
+            ev.action = AutoBypassAction::Standby;
+            ev.state = QStringLiteral("standby");
+            ev.matchedDetail = hitTargets.join(QStringLiteral(", "));
+            ev.reason = QStringLiteral("物理网卡直连命中内网锚点（%1），上游网关已打通 EasyTier，自动待机中")
+                            .arg(ev.matchedDetail);
+            return ev;
+        }
+
+        ev.action = AutoBypassAction::Active;
+        ev.state = QStringLiteral("active");
+        if (hitTargets.isEmpty()) {
+            ev.reason = QStringLiteral("当前处于外部网络（物理网卡无法直连内网锚点），已自动开启 EasyTier");
+        } else {
+            ev.reason = QStringLiteral("仅部分内网锚点可达（未达：%1），已自动开启 EasyTier 补全全网路由")
+                            .arg(missTargets.join(QStringLiteral(", ")));
+        }
+        return ev;
+    }
+
+    ev.action = AutoBypassAction::Active;
+    ev.state = QStringLiteral("active");
+    ev.reason = QStringLiteral("当前未命中信任网关或 Wi-Fi，已自动开启 EasyTier");
+    return ev;
 }
 
 } // namespace et

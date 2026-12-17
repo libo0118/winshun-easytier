@@ -4,6 +4,7 @@
 
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -202,6 +203,31 @@ AppController::AppController(
     m_uiReleaseTimer->setInterval(1500);
     connect(m_uiReleaseTimer, &QTimer::timeout, this, &AppController::releaseWindowResources);
 
+    m_netWatcher = std::make_unique<NetworkChangeWatcher>();
+    m_netDebounceTimer = new QTimer(this);
+    m_netDebounceTimer->setSingleShot(true);
+    connect(m_netDebounceTimer, &QTimer::timeout, this, [this]() {
+        if (!m_shuttingDown && m_autoBypass.enabled && m_autoBypassOverride == QLatin1String("auto")) {
+            evaluateAutoBypassAsync(true, false);
+        }
+    });
+
+    m_netRetryTimer = new QTimer(this);
+    m_netRetryTimer->setSingleShot(true);
+    connect(m_netRetryTimer, &QTimer::timeout, this, [this]() {
+        if (!m_shuttingDown && m_autoBypass.enabled && m_autoBypassOverride == QLatin1String("auto")) {
+            evaluateAutoBypassAsync(true, false);
+        }
+    });
+
+    m_netPeriodicTimer = new QTimer(this);
+    m_netPeriodicTimer->setInterval(60000);
+    connect(m_netPeriodicTimer, &QTimer::timeout, this, [this]() {
+        if (!m_shuttingDown && m_autoBypass.enabled && m_autoBypassOverride == QLatin1String("auto")) {
+            evaluateAutoBypassAsync(true, false);
+        }
+    });
+
     m_pollTimer->setInterval(2000);
     connect(m_pollTimer, &QTimer::timeout, this, [this]() {
         if (m_shuttingDown || !m_ffi.isLoaded() || m_pollInFlight.load(std::memory_order_acquire)) {
@@ -211,7 +237,7 @@ AppController::AppController(
         const bool shouldPoll = windowVisible
             || m_runningCount > 0
             || m_remoteMode
-            || m_remoteConfig.enabled
+            || (m_remoteConfig.enabled && !m_autoBypassStandby)
             || !m_runtimes.isEmpty();
         if (shouldPoll) {
             pollRuntimeAsync(false);
@@ -250,12 +276,16 @@ AppController::AppController(
         loadSettings();
         loadNetworks();
         loadRemoteConfig();
+        loadAutoBypassSettings();
         emit settingsChanged();
         m_initialized = true;
         startShowTriggerWatch();
         m_pollTimer->start();
         checkLegacyGuiConflict();
-        if (m_remoteConfig.enabled && !m_remoteConfig.serverUrl.trimmed().isEmpty()) {
+        syncNetworkWatcherState();
+        if (m_autoBypass.enabled) {
+            evaluateAutoBypassAsync(false, false);
+        } else if (m_remoteConfig.enabled && !m_remoteConfig.serverUrl.trimmed().isEmpty()) {
             startRemoteServerInternal();
         } else if (m_autoStartSaved) {
             autoStartEnabledNetworks();
@@ -353,6 +383,18 @@ void AppController::beginShutdown()
     m_shutdownDone = true;
     if (m_uiReleaseTimer && m_uiReleaseTimer->isActive()) {
         m_uiReleaseTimer->stop();
+    }
+    if (m_netDebounceTimer && m_netDebounceTimer->isActive()) {
+        m_netDebounceTimer->stop();
+    }
+    if (m_netRetryTimer && m_netRetryTimer->isActive()) {
+        m_netRetryTimer->stop();
+    }
+    if (m_netPeriodicTimer && m_netPeriodicTimer->isActive()) {
+        m_netPeriodicTimer->stop();
+    }
+    if (m_netWatcher) {
+        m_netWatcher->stop();
     }
     if (m_pollTimer && m_pollTimer->isActive()) {
         m_pollTimer->stop();
@@ -1154,6 +1196,10 @@ void AppController::selectNetwork(const QString& instanceId)
         m_remoteMode = false;
         emit remoteStateChanged();
     }
+    if (m_autoBypassMode) {
+        m_autoBypassMode = false;
+        emit autoBypassChanged();
+    }
     if (m_selectedInstanceId == target) {
         return;
     }
@@ -1175,6 +1221,10 @@ void AppController::createNetwork()
     if (m_remoteMode) {
         m_remoteMode = false;
         emit remoteStateChanged();
+    }
+    if (m_autoBypassMode) {
+        m_autoBypassMode = false;
+        emit autoBypassChanged();
     }
     m_selectedInstanceId = p.instanceId;
     rebuildNetworkModel();
@@ -1822,6 +1872,10 @@ void AppController::fetchVpnPortalInfo(const QString& instanceId)
 
 void AppController::setRemoteMode(bool enabled)
 {
+    if (enabled && m_autoBypassMode) {
+        m_autoBypassMode = false;
+        emit autoBypassChanged();
+    }
     if (m_remoteMode == enabled) {
         return;
     }
@@ -1829,6 +1883,382 @@ void AppController::setRemoteMode(bool enabled)
     emit remoteStateChanged();
     if (enabled && m_ffi.isLoaded()) {
         pollRuntimeAsync(false);
+    }
+}
+
+void AppController::setAutoBypassMode(bool enabled)
+{
+    if (enabled && m_remoteMode) {
+        m_remoteMode = false;
+        emit remoteStateChanged();
+    }
+    if (m_autoBypassMode == enabled) {
+        return;
+    }
+    m_autoBypassMode = enabled;
+    emit autoBypassChanged();
+    if (enabled && m_lastNetEnv.checkedAt.isEmpty()) {
+        triggerAutoBypassCheckNow(true);
+    }
+}
+
+void AppController::loadAutoBypassSettings()
+{
+    m_autoBypass = AutoBypassSettings{};
+    if (!m_dataDir.trimmed().isEmpty()) {
+        QFile file(QDir(m_dataDir).filePath(QStringLiteral("auto-bypass.json")));
+        if (file.open(QIODevice::ReadOnly)) {
+            const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+            if (doc.isObject()) {
+                m_autoBypass = AutoBypassSettings::fromJson(doc.object());
+            }
+        }
+    }
+    if (!m_autoBypass.enabled) {
+        m_autoBypassState = QStringLiteral("disabled");
+        m_autoBypassReason = QStringLiteral("未启用智能内网避让");
+        m_autoBypassStandby = false;
+    } else {
+        m_autoBypassState = QStringLiteral("probing");
+        m_autoBypassReason = QStringLiteral("正在检测当前网络环境…");
+    }
+    emit autoBypassChanged();
+}
+
+void AppController::saveAutoBypassSettingsToDisk() const
+{
+    if (m_dataDir.trimmed().isEmpty()) {
+        return;
+    }
+    QDir().mkpath(m_dataDir);
+    QSaveFile file(QDir(m_dataDir).filePath(QStringLiteral("auto-bypass.json")));
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(QJsonDocument(m_autoBypass.toJson()).toJson(QJsonDocument::Indented));
+        file.commit();
+    }
+}
+
+void AppController::syncNetworkWatcherState()
+{
+    if (m_shuttingDown) {
+        return;
+    }
+    if (m_autoBypass.enabled) {
+        if (m_netWatcher && !m_netWatcher->isRunning()) {
+            const QPointer<AppController> self(this);
+            m_netWatcher->start([self]() {
+                if (!self) {
+                    return;
+                }
+                QMetaObject::invokeMethod(self.data(), [self]() {
+                    if (!self || self->m_shuttingDown || !self->m_autoBypass.enabled) {
+                        return;
+                    }
+                    if (self->m_autoBypassOverride != QLatin1String("auto")) {
+                        return;
+                    }
+                    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                    if (now - self->m_lastSelfTransitionMs < 2500) {
+                        return;
+                    }
+                    self->scheduleAutoBypassCheck(self->m_autoBypass.debounceMs);
+                }, Qt::QueuedConnection);
+            });
+        }
+        if (m_netPeriodicTimer && !m_netPeriodicTimer->isActive()) {
+            m_netPeriodicTimer->start();
+        }
+    } else {
+        if (m_netDebounceTimer && m_netDebounceTimer->isActive()) {
+            m_netDebounceTimer->stop();
+        }
+        if (m_netRetryTimer && m_netRetryTimer->isActive()) {
+            m_netRetryTimer->stop();
+        }
+        if (m_netPeriodicTimer && m_netPeriodicTimer->isActive()) {
+            m_netPeriodicTimer->stop();
+        }
+        if (m_netWatcher && m_netWatcher->isRunning()) {
+            m_netWatcher->stop();
+        }
+    }
+}
+
+void AppController::scheduleAutoBypassCheck(int delayMs)
+{
+    if (!m_netDebounceTimer || m_shuttingDown) {
+        return;
+    }
+    m_netDebounceTimer->start(qBound(300, delayMs, 10000));
+}
+
+void AppController::saveAutoBypassSettings(const QVariantMap& cfg)
+{
+    const AutoBypassSettings next = AutoBypassSettings::fromVariantMap(cfg);
+    if (next.enabled && next.probeTargets.isEmpty() && next.trustedGatewayMacs.isEmpty() && next.trustedSsids.isEmpty()) {
+        setStatus(QStringLiteral("启用智能内网避让前，请至少填写一个内网探测锚点、信任网关 MAC 或 Wi-Fi SSID"), true);
+        return;
+    }
+    for (const QString& t : next.probeTargets) {
+        QString host;
+        quint16 port = 0;
+        if (!parseHostPortTarget(t, &host, &port)) {
+            setStatus(QStringLiteral("内网探测锚点格式无效（需 IPv4:端口）：%1").arg(t), true);
+            return;
+        }
+    }
+
+    const bool wasEnabled = m_autoBypass.enabled;
+    m_autoBypass = next;
+    saveAutoBypassSettingsToDisk();
+    syncNetworkWatcherState();
+
+    if (!m_autoBypass.enabled) {
+        const bool wasStandby = m_autoBypassStandby;
+        m_autoBypassOverride = QStringLiteral("auto");
+        m_autoBypassStandby = false;
+        m_autoBypassState = QStringLiteral("disabled");
+        m_autoBypassReason = QStringLiteral("未启用智能内网避让");
+        emit autoBypassChanged();
+        if (wasEnabled && wasStandby) {
+            resumeFromStandbyInternal(false);
+        }
+        setStatus(QStringLiteral("已关闭智能内网避让"), false);
+        return;
+    }
+
+    m_noNetRetryCount = 0;
+    emit autoBypassChanged();
+    setStatus(QStringLiteral("已保存智能内网避让配置，正在立即探测…"), false);
+    evaluateAutoBypassAsync(false, true);
+}
+
+void AppController::setAutoBypassOverride(const QString& mode)
+{
+    const QString norm = mode.trimmed().toLower();
+    if (norm != QLatin1String("auto") && norm != QLatin1String("force_on") && norm != QLatin1String("force_off")) {
+        return;
+    }
+    m_autoBypassOverride = norm;
+    emit autoBypassChanged();
+
+    if (norm == QLatin1String("force_on")) {
+        m_autoBypassStandby = false;
+        m_autoBypassState = QStringLiteral("forced_on");
+        m_autoBypassReason = QStringLiteral("已手动临时强制开启 EasyTier（覆盖自动避让）");
+        emit autoBypassChanged();
+        resumeFromStandbyInternal(false);
+        setStatus(m_autoBypassReason, false);
+        return;
+    }
+    if (norm == QLatin1String("force_off")) {
+        m_autoBypassStandby = true;
+        m_autoBypassState = QStringLiteral("forced_off");
+        m_autoBypassReason = QStringLiteral("已手动临时强制待机（覆盖自动避让）");
+        emit autoBypassChanged();
+        pauseForStandbyInternal(false);
+        setStatus(m_autoBypassReason, false);
+        return;
+    }
+
+    m_noNetRetryCount = 0;
+    evaluateAutoBypassAsync(false, true);
+}
+
+void AppController::triggerAutoBypassCheckNow(bool forceProbe)
+{
+    if (m_shuttingDown) {
+        return;
+    }
+    m_noNetRetryCount = 0;
+    evaluateAutoBypassAsync(false, forceProbe);
+}
+
+void AppController::addTrustedGatewayMac(const QString& mac)
+{
+    const QString norm = normalizeMacAddress(mac);
+    if (norm.isEmpty()) {
+        setStatus(QStringLiteral("无效的 MAC 地址"), true);
+        return;
+    }
+    if (!m_autoBypass.trustedGatewayMacs.contains(norm)) {
+        m_autoBypass.trustedGatewayMacs.append(norm);
+        saveAutoBypassSettingsToDisk();
+        emit autoBypassChanged();
+        setStatus(QStringLiteral("已将网关 MAC %1 加入信任列表").arg(norm), false);
+        if (m_autoBypass.enabled) {
+            evaluateAutoBypassAsync(false, false);
+        }
+    }
+}
+
+void AppController::addTrustedSsid(const QString& ssid)
+{
+    const QString trimmed = ssid.trimmed();
+    if (trimmed.isEmpty()) {
+        return;
+    }
+    if (!m_autoBypass.trustedSsids.contains(trimmed, Qt::CaseInsensitive)) {
+        m_autoBypass.trustedSsids.append(trimmed);
+        saveAutoBypassSettingsToDisk();
+        emit autoBypassChanged();
+        setStatus(QStringLiteral("已将 Wi-Fi「%1」加入信任列表").arg(trimmed), false);
+        if (m_autoBypass.enabled) {
+            evaluateAutoBypassAsync(false, false);
+        }
+    }
+}
+
+void AppController::evaluateAutoBypassAsync(bool notifyOnChange, bool forceProbe)
+{
+    if (m_shuttingDown) {
+        return;
+    }
+    if (m_autoBypassProbing) {
+        m_autoBypassProbeQueued = true;
+        m_autoBypassQueuedNotify = m_autoBypassQueuedNotify || notifyOnChange;
+        m_autoBypassQueuedForce = m_autoBypassQueuedForce || forceProbe;
+        return;
+    }
+
+    m_autoBypassProbing = true;
+    emit autoBypassChanged();
+
+    const AutoBypassSettings cfg = m_autoBypass;
+    const QPointer<AppController> self(this);
+
+    enqueueTask([this, self, cfg, notifyOnChange, forceProbe]() {
+        if (m_workerStopping.load(std::memory_order_acquire)) {
+            return;
+        }
+        NetworkEnvironmentSnapshot env = captureNetworkEnvironment(cfg, forceProbe);
+        if (m_workerStopping.load(std::memory_order_acquire)) {
+            return;
+        }
+        QMetaObject::invokeMethod(this, [self, env = std::move(env), notifyOnChange, forceProbe]() {
+            if (!self || self->m_shuttingDown) {
+                return;
+            }
+            self->m_autoBypassProbing = false;
+            self->m_lastNetEnv = env;
+
+            const QString prevState = self->m_autoBypassState;
+            const bool prevStandby = self->m_autoBypassStandby;
+            const AutoBypassEvaluation ev = evaluateAutoBypassDecision(
+                self->m_autoBypass, self->m_autoBypassOverride, env);
+
+            self->m_autoBypassState = ev.state;
+            self->m_autoBypassReason = ev.reason;
+
+            if (ev.state == QLatin1String("no_network")) {
+                emit self->autoBypassChanged();
+                if (self->m_noNetRetryCount < 4 && self->m_netRetryTimer) {
+                    ++self->m_noNetRetryCount;
+                    self->m_netRetryTimer->start(3000);
+                }
+            } else if (ev.action == AutoBypassAction::Standby) {
+                self->m_noNetRetryCount = 0;
+                self->m_autoBypassStandby = true;
+                emit self->autoBypassChanged();
+                const bool transitioned = !prevStandby || prevState == QLatin1String("active")
+                    || prevState == QLatin1String("forced_on") || prevState == QLatin1String("probing");
+                self->pauseForStandbyInternal(notifyOnChange && transitioned && prevState != QLatin1String("probing"));
+            } else if (ev.action == AutoBypassAction::Active) {
+                self->m_noNetRetryCount = 0;
+                self->m_autoBypassStandby = false;
+                emit self->autoBypassChanged();
+                const bool transitioned = prevStandby || prevState == QLatin1String("standby")
+                    || prevState == QLatin1String("forced_off");
+                self->resumeFromStandbyInternal(notifyOnChange && transitioned);
+            } else {
+                emit self->autoBypassChanged();
+            }
+
+            if (forceProbe) {
+                self->endTask();
+            }
+
+            if (self->m_autoBypassProbeQueued) {
+                const bool qn = self->m_autoBypassQueuedNotify;
+                const bool qf = self->m_autoBypassQueuedForce;
+                self->m_autoBypassProbeQueued = false;
+                self->m_autoBypassQueuedNotify = false;
+                self->m_autoBypassQueuedForce = false;
+                self->evaluateAutoBypassAsync(qn, qf);
+            }
+        }, Qt::QueuedConnection);
+    }, forceProbe);
+}
+
+void AppController::pauseForStandbyInternal(bool notifyUser)
+{
+    if (m_shuttingDown || !m_ffi.isLoaded()) {
+        return;
+    }
+    const bool hasAnythingRunning = m_remoteConnected || m_runningCount > 0 || !m_runtimes.isEmpty();
+    if (!hasAnythingRunning) {
+        setStatus(m_autoBypassReason, false);
+        return;
+    }
+    m_lastSelfTransitionMs = QDateTime::currentMSecsSinceEpoch();
+    const QPointer<AppController> self(this);
+    enqueueTask([this, self, notifyUser]() {
+        if (m_workerStopping.load(std::memory_order_acquire)) {
+            return;
+        }
+        QString ignored;
+        m_ffi.stopConfigServerClient(&ignored);
+        m_ffi.retainNetworkInstances({}, &ignored);
+        QMap<QString, NetworkRuntimeInfo> runtimes = collectParsedRuntimes(m_ffi);
+        const bool remoteConn = m_ffi.isConfigServerConnected();
+        const bool legacyRun = isLegacyEasyTierGuiRunning();
+        if (m_workerStopping.load(std::memory_order_acquire)) {
+            return;
+        }
+        QMetaObject::invokeMethod(this, [self, notifyUser, runtimes = std::move(runtimes), remoteConn, legacyRun]() {
+            if (!self || self->m_shuttingDown) {
+                return;
+            }
+            self->m_lastSelfTransitionMs = QDateTime::currentMSecsSinceEpoch();
+            self->applyRuntimeSnapshot(runtimes, remoteConn, legacyRun);
+            self->setStatus(self->m_autoBypassReason, false);
+            if (notifyUser && self->m_protocol) {
+                self->m_protocol->notifyUser(QStringLiteral("上游局域网已覆盖 EasyTier，本机自动切入待机"));
+            }
+            self->endTask();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void AppController::resumeFromStandbyInternal(bool notifyUser)
+{
+    if (m_shuttingDown || !m_ffi.isLoaded()) {
+        return;
+    }
+    m_lastSelfTransitionMs = QDateTime::currentMSecsSinceEpoch();
+    if (m_remoteConfig.enabled && !m_remoteConfig.serverUrl.trimmed().isEmpty()) {
+        if (!m_remoteConnected) {
+            startRemoteServerInternal();
+            if (notifyUser && m_protocol) {
+                m_protocol->notifyUser(QStringLiteral("已切换到外部网络，正在自动连接 EasyTier…"));
+            }
+        }
+        return;
+    }
+    if (m_autoStartSaved) {
+        bool anyNeedStart = false;
+        for (const NetworkProfile& p : m_profiles) {
+            if (p.desiredEnabled && !isProfileRunning(p)) {
+                anyNeedStart = true;
+                break;
+            }
+        }
+        if (anyNeedStart) {
+            autoStartEnabledNetworks();
+            if (notifyUser && m_protocol) {
+                m_protocol->notifyUser(QStringLiteral("已切换到外部网络，正在自动启动 EasyTier 组网…"));
+            }
+        }
     }
 }
 
@@ -1853,7 +2283,11 @@ void AppController::saveAndStartRemoteServer(const QVariantMap& cfg)
 
     m_remoteMode = true;
     emit remoteStateChanged();
-    startRemoteServerInternal();
+    if (m_autoBypass.enabled && m_autoBypassOverride == QLatin1String("auto")) {
+        evaluateAutoBypassAsync(false, true);
+    } else {
+        startRemoteServerInternal();
+    }
 }
 
 void AppController::stopRemoteServer()
@@ -2070,6 +2504,37 @@ QJsonArray AppController::buildQueryItems(const QString& text, int limit) const
         ++rank;
     }
 
+    if (m_autoBypass.enabled) {
+        const QString modeLabel = m_autoBypassOverride == QLatin1String("force_on")
+            ? QStringLiteral("强制开启")
+            : (m_autoBypassOverride == QLatin1String("force_off")
+                ? QStringLiteral("强制待机")
+                : (m_autoBypassStandby ? QStringLiteral("自动待机中") : QStringLiteral("自动运行中")));
+        const QString nextId = m_autoBypassStandby
+            ? QStringLiteral("bypass-force-on")
+            : (m_autoBypassOverride == QLatin1String("auto")
+                ? QStringLiteral("bypass-recheck")
+                : QStringLiteral("bypass-auto"));
+        const QString nextActTitle = m_autoBypassStandby
+            ? QStringLiteral("临时强制开启 EasyTier")
+            : (m_autoBypassOverride == QLatin1String("auto")
+                ? QStringLiteral("立即重新检测网络")
+                : QStringLiteral("恢复自动避让模式"));
+        pushIfMatch(
+            QJsonObject{
+                {QStringLiteral("id"), nextId},
+                {QStringLiteral("title"), QStringLiteral("智能避让：%1").arg(modeLabel)},
+                {QStringLiteral("subtitle"), m_autoBypassReason},
+                {QStringLiteral("icon"), m_autoBypassStandby ? QStringLiteral("ph:shield-check") : QStringLiteral("ph:broadcast")},
+                {QStringLiteral("score"), 85},
+                {QStringLiteral("actions"), QJsonArray{
+                    QJsonObject{{QStringLiteral("id"), QStringLiteral("default")}, {QStringLiteral("title"), nextActTitle}, {QStringLiteral("key"), QStringLiteral("Enter")}},
+                    QJsonObject{{QStringLiteral("id"), QStringLiteral("open-autobypass")}, {QStringLiteral("title"), QStringLiteral("打开智能避让设置")}, {QStringLiteral("key"), QStringLiteral("Shift+Enter")}},
+                }},
+            },
+            QStringLiteral("智能避让 待机 自动 局域网 bypass standby auto %1 %2 et easytier").arg(modeLabel, m_autoBypassReason));
+    }
+
     pushIfMatch(
         QJsonObject{
             {QStringLiteral("id"), QStringLiteral("start-all")},
@@ -2175,6 +2640,7 @@ void AppController::handleInitialize(const QJsonValue& id, const QJsonObject& pa
     }
     loadNetworks();
     loadRemoteConfig();
+    loadAutoBypassSettings();
 
     const QString locale = params.value(QStringLiteral("locale")).toString(QStringLiteral("zh"));
     const QString themeStr = params.value(QStringLiteral("theme")).toString(QStringLiteral("dark"));
@@ -2194,7 +2660,10 @@ void AppController::handleInitialize(const QJsonValue& id, const QJsonObject& pa
     startShowTriggerWatch();
     m_pollTimer->start();
     checkLegacyGuiConflict();
-    if (m_remoteConfig.enabled && !m_remoteConfig.serverUrl.trimmed().isEmpty()) {
+    syncNetworkWatcherState();
+    if (m_autoBypass.enabled) {
+        evaluateAutoBypassAsync(false, false);
+    } else if (m_remoteConfig.enabled && !m_remoteConfig.serverUrl.trimmed().isEmpty()) {
         startRemoteServerInternal();
     } else if (m_autoStartSaved) {
         autoStartEnabledNetworks();
@@ -2286,6 +2755,39 @@ void AppController::handleAction(const QJsonValue& id, const QJsonObject& params
         return;
     }
 
+    if (act == QLatin1String("open-autobypass") || itemId == QLatin1String("open-autobypass")) {
+        QMetaObject::invokeMethod(this, [this]() {
+            setAutoBypassMode(true);
+            showWindow();
+        }, Qt::QueuedConnection);
+        replyEffects({hideEffect()});
+        return;
+    }
+
+    if (itemId == QLatin1String("bypass-force-on")) {
+        setAutoBypassOverride(QStringLiteral("force_on"));
+        replyEffects({notifyEffect(QStringLiteral("已临时强制开启 EasyTier")), hideEffect()});
+        return;
+    }
+
+    if (itemId == QLatin1String("bypass-force-off")) {
+        setAutoBypassOverride(QStringLiteral("force_off"));
+        replyEffects({notifyEffect(QStringLiteral("已临时强制待机 EasyTier")), hideEffect()});
+        return;
+    }
+
+    if (itemId == QLatin1String("bypass-auto")) {
+        setAutoBypassOverride(QStringLiteral("auto"));
+        replyEffects({notifyEffect(QStringLiteral("已恢复智能内网避让自动模式")), hideEffect()});
+        return;
+    }
+
+    if (itemId == QLatin1String("bypass-recheck")) {
+        triggerAutoBypassCheckNow(true);
+        replyEffects({notifyEffect(QStringLiteral("正在重新检测局域网锚点…")), hideEffect()});
+        return;
+    }
+
     if (itemId == QLatin1String("create-network")) {
         QMetaObject::invokeMethod(this, [this]() {
             showWindow();
@@ -2305,7 +2807,9 @@ void AppController::handleTrayMenu(const QJsonValue& id, bool hasId)
     }
 
     QString header = QStringLiteral("EasyTier · 运行中 %1 / %2").arg(m_runningCount).arg(totalCount());
-    if (m_remoteConnected) {
+    if (m_autoBypassStandby) {
+        header += QStringLiteral(" [自动待机]");
+    } else if (m_remoteConnected) {
         header += QStringLiteral(" [远程已连接]");
     }
 
@@ -2370,6 +2874,23 @@ void AppController::handleTrayMenu(const QJsonValue& id, bool hasId)
         {QStringLiteral("id"), QStringLiteral("stop-all")},
         {QStringLiteral("title"), QStringLiteral("全部停止")},
     });
+    if (m_autoBypass.enabled) {
+        items.append(QJsonObject{});
+        items.append(QJsonObject{
+            {QStringLiteral("id"), QStringLiteral("bypass-auto")},
+            {QStringLiteral("title"), QStringLiteral("智能避让：自动模式")},
+            {QStringLiteral("checked"), m_autoBypassOverride == QLatin1String("auto")},
+        });
+        items.append(QJsonObject{
+            {QStringLiteral("id"), QStringLiteral("bypass-force-on")},
+            {QStringLiteral("title"), QStringLiteral("智能避让：临时强制开启")},
+            {QStringLiteral("checked"), m_autoBypassOverride == QLatin1String("force_on")},
+        });
+        items.append(QJsonObject{
+            {QStringLiteral("id"), QStringLiteral("bypass-recheck")},
+            {QStringLiteral("title"), QStringLiteral("立即重新检测网络")},
+        });
+    }
     items.append(QJsonObject{});
     items.append(QJsonObject{
         {QStringLiteral("id"), QStringLiteral("open")},
@@ -2384,6 +2905,27 @@ void AppController::handleMenu(const QJsonObject& params)
     const QString menuId = params.value(QStringLiteral("id")).toString();
     if (menuId == QLatin1String("open") || menuId == QLatin1String("open-panel")) {
         showWindow();
+        return;
+    }
+    if (menuId == QLatin1String("bypass-auto")) {
+        setAutoBypassOverride(QStringLiteral("auto"));
+        if (m_protocol) {
+            m_protocol->notifyUser(QStringLiteral("已恢复智能内网避让自动模式"));
+        }
+        return;
+    }
+    if (menuId == QLatin1String("bypass-force-on")) {
+        setAutoBypassOverride(QStringLiteral("force_on"));
+        if (m_protocol) {
+            m_protocol->notifyUser(QStringLiteral("已临时强制开启 EasyTier"));
+        }
+        return;
+    }
+    if (menuId == QLatin1String("bypass-recheck")) {
+        triggerAutoBypassCheckNow(true);
+        if (m_protocol) {
+            m_protocol->notifyUser(QStringLiteral("正在重新检测局域网锚点…"));
+        }
         return;
     }
     if (menuId == QLatin1String("start-all")) {

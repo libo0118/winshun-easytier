@@ -58,6 +58,9 @@ ApplicationWindow {
             if (controller.remoteMode) {
                 controller.setRemoteMode(false)
             }
+            if (controller.autoBypassMode) {
+                controller.setAutoBypassMode(false)
+            }
             root.activeTab = 1
         }
     }
@@ -420,10 +423,13 @@ ApplicationWindow {
                             Layout.preferredWidth: 1
                             Layout.fillHeight: true
                             compact: true
-                            primaryStyle: !controller.remoteMode
-                            subtleStyle: controller.remoteMode
+                            primaryStyle: !controller.remoteMode && !controller.autoBypassMode
+                            subtleStyle: controller.remoteMode || controller.autoBypassMode
                             text: "本地组网"
-                            onClicked: controller.setRemoteMode(false)
+                            onClicked: {
+                                controller.setAutoBypassMode(false)
+                                controller.setRemoteMode(false)
+                            }
                         }
 
                         UiControls.EtButton {
@@ -431,12 +437,30 @@ ApplicationWindow {
                             Layout.preferredWidth: 1
                             Layout.fillHeight: true
                             compact: true
-                            primaryStyle: controller.remoteMode
-                            subtleStyle: !controller.remoteMode
+                            primaryStyle: controller.remoteMode && !controller.autoBypassMode
+                            subtleStyle: !controller.remoteMode || controller.autoBypassMode
                             text: controller.remoteConnected ? "远程配置 ●" : "远程配置"
                             onClicked: controller.setRemoteMode(true)
                         }
                     }
+                }
+
+                // Smart LAN Auto-Bypass Button
+                UiControls.EtButton {
+                    Layout.fillWidth: true
+                    compact: true
+                    primaryStyle: controller.autoBypassMode
+                    text: {
+                        const st = controller.autoBypassState
+                        if (st === "standby") return "智能避让 · 自动待机"
+                        if (st === "active") return "智能避让 · 自动运行"
+                        if (st === "forced_on") return "智能避让 · 强制开启"
+                        if (st === "forced_off") return "智能避让 · 强制待机"
+                        if (st === "no_network") return "智能避让 · 等待网络"
+                        if (st === "probing") return "智能避让 · 探测中"
+                        return "智能避让 · 未启用"
+                    }
+                    onClicked: controller.setAutoBypassMode(true)
                 }
 
                 // Bottom Utility Actions
@@ -479,7 +503,7 @@ ApplicationWindow {
 
             // Top Warning Banners Container
             ColumnLayout {
-                visible: !controller.ffiLoaded || !controller.isElevated || controller.legacyGuiRunning
+                visible: !controller.ffiLoaded || !controller.isElevated || controller.legacyGuiRunning || controller.autoBypassStandby
                 Layout.fillWidth: true
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
@@ -570,11 +594,54 @@ ApplicationWindow {
                         }
                     }
                 }
+
+                // Smart LAN Standby Info Banner
+                Rectangle {
+                    visible: controller.autoBypassStandby
+                    Layout.fillWidth: true
+                    implicitHeight: standbyRow.implicitHeight + 14
+                    color: theme.infoBg
+                    radius: theme.controlRadius
+                    border.width: 1
+                    border.color: theme.infoBorder
+
+                    RowLayout {
+                        id: standbyRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 10
+                        spacing: 8
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: controller.autoBypassReason
+                            color: theme.infoText
+                            font.pixelSize: theme.fontSizeSmall
+                            wrapMode: Text.WordWrap
+                        }
+
+                        UiControls.EtButton {
+                            compact: true
+                            text: "临时强制开启"
+                            enabled: !controller.busy
+                            onClicked: controller.setAutoBypassOverride("force_on")
+                        }
+
+                        UiControls.EtButton {
+                            compact: true
+                            text: "立即重检"
+                            enabled: !controller.busy && !controller.autoBypassProbing
+                            onClicked: controller.triggerAutoBypassCheckNow(true)
+                        }
+                    }
+                }
             }
 
             // Local Mode Header & 3-Segment Tab Bar
             ColumnLayout {
-                visible: !controller.remoteMode
+                visible: !controller.remoteMode && !controller.autoBypassMode
                 Layout.fillWidth: true
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
@@ -709,7 +776,7 @@ ApplicationWindow {
                     anchors.leftMargin: 16
                     anchors.rightMargin: 16
                     anchors.bottomMargin: 10
-                    visible: !controller.remoteMode && root.activeTab === 0
+                    visible: !controller.remoteMode && !controller.autoBypassMode && root.activeTab === 0
                     onOpenVpnPortalRequested: (instId) => vpnPortalDialog.openForInstance(instId)
                     onOpenConfigRequested: root.activeTab = 1
                 }
@@ -719,7 +786,7 @@ ApplicationWindow {
                     anchors.leftMargin: 16
                     anchors.rightMargin: 16
                     anchors.bottomMargin: 10
-                    visible: !controller.remoteMode && root.activeTab === 1
+                    visible: !controller.remoteMode && !controller.autoBypassMode && root.activeTab === 1
                     onSwitchToTomlRequested: root.activeTab = 2
                 }
 
@@ -728,14 +795,20 @@ ApplicationWindow {
                     anchors.leftMargin: 16
                     anchors.rightMargin: 16
                     anchors.bottomMargin: 10
-                    visible: !controller.remoteMode && root.activeTab === 2
+                    visible: !controller.remoteMode && !controller.autoBypassMode && root.activeTab === 2
                     onSwitchToConfigRequested: root.activeTab = 1
                 }
 
                 RemoteServerView {
                     anchors.fill: parent
                     anchors.margins: 16
-                    visible: controller.remoteMode
+                    visible: controller.remoteMode && !controller.autoBypassMode
+                }
+
+                AutoBypassView {
+                    anchors.fill: parent
+                    anchors.margins: 16
+                    visible: controller.autoBypassMode
                 }
             }
 

@@ -209,4 +209,74 @@ VpnPortalSummary parseVpnPortalInfoJson(const QString& jsonStr);
 QString natTypeToChinese(const QString& rawNatType);
 QString formatHumanBytes(quint64 bytes);
 
+struct PhysicalInterfaceInfo {
+    quint32 ifIndex = 0;
+    QString friendlyName;
+    QString description;
+    QString localIpv4;
+    QString gatewayIpv4;
+    QString gatewayMac;
+    QString ssid;
+    bool isWifi = false;
+
+    bool operator==(const PhysicalInterfaceInfo&) const = default;
+    QVariantMap toVariantMap() const;
+};
+
+struct AnchorProbeResult {
+    QString target;
+    bool reachable = false;
+    QString viaInterface;
+    int latencyMs = -1;
+
+    bool operator==(const AnchorProbeResult&) const = default;
+    QVariantMap toVariantMap() const;
+};
+
+struct NetworkEnvironmentSnapshot {
+    QList<PhysicalInterfaceInfo> interfaces;
+    QList<AnchorProbeResult> probeResults;
+    QString checkedAt;
+
+    QVariantMap toVariantMap() const;
+};
+
+struct AutoBypassSettings {
+    bool enabled = false;
+    bool probeAllAnchors = true;
+    int probeTimeoutMs = 500;
+    int debounceMs = 1500;
+    QStringList probeTargets;
+    QStringList trustedGatewayMacs;
+    QStringList trustedSsids;
+
+    bool operator==(const AutoBypassSettings&) const = default;
+
+    QJsonObject toJson() const;
+    static AutoBypassSettings fromJson(const QJsonObject& obj);
+    QVariantMap toVariantMap() const;
+    static AutoBypassSettings fromVariantMap(const QVariantMap& map);
+};
+
+enum class AutoBypassAction {
+    None,
+    Standby,
+    Active,
+};
+
+struct AutoBypassEvaluation {
+    AutoBypassAction action = AutoBypassAction::None;
+    QString state = QStringLiteral("disabled");
+    QString reason;
+    QString matchedDetail;
+};
+
+QString normalizeMacAddress(const QString& raw);
+bool parseHostPortTarget(const QString& raw, QString* outHost, quint16* outPort);
+QStringList parseFlexibleStringList(const QString& text);
+AutoBypassEvaluation evaluateAutoBypassDecision(
+    const AutoBypassSettings& settings,
+    const QString& overrideMode,
+    const NetworkEnvironmentSnapshot& env);
+
 } // namespace et

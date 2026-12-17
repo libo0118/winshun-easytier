@@ -6,11 +6,11 @@
     "zh": "EasyTier 异地组网",
     "en": "EasyTier Mesh"
   },
-  "version": "0.1.1",
+  "version": "0.2.0",
   "minWinShun": "0.25.0",
   "description": {
-    "zh": "原生 EasyTier 异地组网与内嵌管理面板插件：支持多组网实例管理、节点/路由实时监控、原始 TOML 编辑、远程配置服务器对接与系统托盘快捷启停。",
-    "en": "Native EasyTier mesh networking plugin with embedded control panel: manage multiple mesh instances, inspect live peers and routes, edit raw TOML, connect remote config servers, and toggle via system tray."
+    "zh": "原生 EasyTier 异地组网与内嵌管理面板插件：支持多组网实例管理、节点/路由实时监控、原始 TOML 编辑、远程配置服务器对接、局域网智能避让按需启停与系统托盘快捷启停。",
+    "en": "Native EasyTier mesh networking plugin with embedded control panel: manage multiple mesh instances, inspect live peers and routes, edit raw TOML, connect remote config servers, auto-standby on trusted LANs, and toggle via system tray."
   },
   "author": "libo0118",
   "homepage": "https://github.com/libo0118/winshun-easytier",

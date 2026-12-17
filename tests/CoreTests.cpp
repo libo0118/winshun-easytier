@@ -1,4 +1,5 @@
 #include "core/EasyTierModels.h"
+#include "core/LanDetector.h"
 #include "ffi/EasyTierFfiBridge.h"
 
 #include <QCoreApplication>
@@ -411,6 +412,102 @@ void testProfileListAndRemoteConfigJsonRoundTrip()
     ET_ASSERT(remoteFromVm == remote);
 }
 
+
+void testAutoBypassModelsAndDecisionEngine()
+{
+    ET_ASSERT(et::normalizeMacAddress(QStringLiteral("CC-D8-43-C7-5D-8D")) == QLatin1String("cc:d8:43:c7:5d:8d"));
+    ET_ASSERT(et::normalizeMacAddress(QStringLiteral("bc:24:11:25:0a:cb")) == QLatin1String("bc:24:11:25:0a:cb"));
+    ET_ASSERT(et::normalizeMacAddress(QStringLiteral("00:00:00:00:00:00")).isEmpty());
+    ET_ASSERT(et::normalizeMacAddress(QStringLiteral("not-a-mac")).isEmpty());
+
+    QString host;
+    quint16 port = 0;
+    ET_ASSERT(et::parseHostPortTarget(QStringLiteral("10.66.66.201:22"), &host, &port));
+    ET_ASSERT(host == QLatin1String("10.66.66.201") && port == 22);
+    ET_ASSERT(!et::parseHostPortTarget(QStringLiteral("10.66.66.999:22"), &host, &port));
+    ET_ASSERT(!et::parseHostPortTarget(QStringLiteral("10.66.66.201:0"), &host, &port));
+    ET_ASSERT(!et::parseHostPortTarget(QStringLiteral("10.66.66.201"), &host, &port));
+
+    ET_ASSERT(et::isVirtualOrTunnelAdapterName(QStringLiteral("et_hp845"), QStringLiteral("Wintun Userspace Tunnel")));
+    ET_ASSERT(et::isVirtualOrTunnelAdapterName(QStringLiteral("et201"), QStringLiteral("Custom Adapter")));
+    ET_ASSERT(!et::isVirtualOrTunnelAdapterName(QStringLiteral("WLAN"), QStringLiteral("Intel(R) Wi-Fi 6E AX211 160MHz")));
+    ET_ASSERT(!et::isVirtualOrTunnelAdapterName(QStringLiteral("以太网"), QStringLiteral("Realtek PCIe GbE Family Controller")));
+
+    et::AutoBypassSettings cfg;
+    cfg.enabled = true;
+    cfg.probeAllAnchors = true;
+    cfg.probeTimeoutMs = 450;
+    cfg.debounceMs = 1200;
+    cfg.probeTargets = {QStringLiteral("10.66.66.201:22"), QStringLiteral("10.88.88.102:443")};
+    cfg.trustedGatewayMacs = {QStringLiteral("cc:d8:43:c7:5d:8d")};
+    cfg.trustedSsids = {QStringLiteral("OfficeWifi")};
+
+    const et::AutoBypassSettings fromJson = et::AutoBypassSettings::fromJson(cfg.toJson());
+    ET_ASSERT(fromJson == cfg);
+    const et::AutoBypassSettings fromVm = et::AutoBypassSettings::fromVariantMap(cfg.toVariantMap());
+    ET_ASSERT(fromVm == cfg);
+
+    // 1. Disabled -> None
+    et::AutoBypassSettings disabledCfg = cfg;
+    disabledCfg.enabled = false;
+    et::NetworkEnvironmentSnapshot env;
+    auto ev = et::evaluateAutoBypassDecision(disabledCfg, QStringLiteral("auto"), env);
+    ET_ASSERT(ev.action == et::AutoBypassAction::None && ev.state == QLatin1String("disabled"));
+
+    // 2. No physical interfaces -> no_network
+    ev = et::evaluateAutoBypassDecision(cfg, QStringLiteral("auto"), env);
+    ET_ASSERT(ev.action == et::AutoBypassAction::None && ev.state == QLatin1String("no_network"));
+
+    // 3. Trusted gateway MAC fast-path -> Standby
+    et::PhysicalInterfaceInfo nic;
+    nic.ifIndex = 12;
+    nic.friendlyName = QStringLiteral("WLAN");
+    nic.localIpv4 = QStringLiteral("192.168.6.188");
+    nic.gatewayIpv4 = QStringLiteral("192.168.6.1");
+    nic.gatewayMac = QStringLiteral("CC-D8-43-C7-5D-8D");
+    env.interfaces = {nic};
+    ev = et::evaluateAutoBypassDecision(cfg, QStringLiteral("auto"), env);
+    ET_ASSERT(ev.action == et::AutoBypassAction::Standby && ev.state == QLatin1String("standby"));
+
+    // 4. Probe-all mode: only 1 of 2 anchors reachable -> Active (must cover both office & home!)
+    env.interfaces[0].gatewayMac = QStringLiteral("aa:bb:cc:dd:ee:01");
+    env.probeResults = {
+        {QStringLiteral("10.66.66.201:22"), true, QStringLiteral("WLAN"), 12},
+        {QStringLiteral("10.88.88.102:443"), false, QString(), -1},
+    };
+    ev = et::evaluateAutoBypassDecision(cfg, QStringLiteral("auto"), env);
+    ET_ASSERT(ev.action == et::AutoBypassAction::Active && ev.state == QLatin1String("active"));
+
+    // 5. Probe-all mode: both anchors reachable -> Standby
+    env.probeResults[1].reachable = true;
+    env.probeResults[1].viaInterface = QStringLiteral("WLAN");
+    env.probeResults[1].latencyMs = 42;
+    ev = et::evaluateAutoBypassDecision(cfg, QStringLiteral("auto"), env);
+    ET_ASSERT(ev.action == et::AutoBypassAction::Standby && ev.state == QLatin1String("standby"));
+
+    // 6. Probe-any mode: 1 of 2 reachable -> Standby
+    cfg.probeAllAnchors = false;
+    env.probeResults[1].reachable = false;
+    ev = et::evaluateAutoBypassDecision(cfg, QStringLiteral("auto"), env);
+    ET_ASSERT(ev.action == et::AutoBypassAction::Standby && ev.state == QLatin1String("standby"));
+
+    // 7. Workshop / external network: 0 reachable -> Active
+    env.probeResults[0].reachable = false;
+    ev = et::evaluateAutoBypassDecision(cfg, QStringLiteral("auto"), env);
+    ET_ASSERT(ev.action == et::AutoBypassAction::Active && ev.state == QLatin1String("active"));
+
+    // 8. Manual overrides take precedence
+    env.probeResults[0].reachable = true;
+    env.probeResults[1].reachable = true;
+    ev = et::evaluateAutoBypassDecision(cfg, QStringLiteral("force_on"), env);
+    ET_ASSERT(ev.action == et::AutoBypassAction::Active && ev.state == QLatin1String("forced_on"));
+
+    env.probeResults[0].reachable = false;
+    env.probeResults[1].reachable = false;
+    ev = et::evaluateAutoBypassDecision(cfg, QStringLiteral("force_off"), env);
+    ET_ASSERT(ev.action == et::AutoBypassAction::Standby && ev.state == QLatin1String("forced_off"));
+}
+
 void testOptionalLiveFfiParseConfig()
 {
     const QString dllDir = qEnvironmentVariable("EASYTIER_FFI_DLL_DIR").trimmed();
@@ -452,6 +549,7 @@ int main(int argc, char* argv[])
     testComplexTomlAndRawModePreservation();
     testRunningInfoAndVpnPortalJsonParsing();
     testProfileListAndRemoteConfigJsonRoundTrip();
+    testAutoBypassModelsAndDecisionEngine();
     testOptionalLiveFfiParseConfig();
 
     if (g_failures > 0) {
