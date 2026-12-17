@@ -7,6 +7,7 @@ Item {
 
     signal openVpnPortalRequested(string instanceId)
     signal openConfigRequested()
+    signal openAutoBypassRequested()
 
     property bool eventsExpanded: true
 
@@ -27,6 +28,38 @@ Item {
     readonly property string rxText: rt.totalRxText && String(rt.totalRxText).length > 0 ? String(rt.totalRxText) : "0 B"
     readonly property var listenersList: Array.isArray(rt.listeners) ? rt.listeners : []
     readonly property var proxyCidrsList: Array.isArray(rt.proxyCidrs) ? rt.proxyCidrs : []
+
+    readonly property int p2pCount: {
+        let p2p = 0
+        const n = controller.peerModel.count
+        for (let i = 0; i < n; ++i) {
+            const p = controller.peerModel.get(i)
+            if (p && !p.isSelf) {
+                const s = String(p.routeType || "").toLowerCase()
+                if (s.indexOf("p2p") >= 0 || s.indexOf("直连") >= 0 || s.indexOf("direct") >= 0) {
+                    p2p += 1
+                }
+            }
+        }
+        return p2p
+    }
+
+    function heroStatusLabel() {
+        if (statusRoot.isRunning) return "运行中"
+        if (controller.autoBypassStandby) return "自动待机"
+        return "已停止"
+    }
+
+    function autoBypassLabel() {
+        const st = controller.autoBypassState
+        if (st === "standby") return "自动待机"
+        if (st === "active") return "自动运行"
+        if (st === "forced_on") return "强制开启"
+        if (st === "forced_off") return "强制待机"
+        if (st === "no_network") return "等待网络"
+        if (st === "probing") return "探测中"
+        return "未启用"
+    }
 
     function routeKind(isSelf, routeType) {
         if (isSelf) return "self"
@@ -59,7 +92,7 @@ Item {
 
         Item {
             width: statusScroll.availableWidth
-            implicitHeight: statusCol.implicitHeight + 8
+            implicitHeight: statusCol.implicitHeight + 12
 
             ColumnLayout {
                 id: statusCol
@@ -69,382 +102,622 @@ Item {
                 anchors.rightMargin: 8
                 spacing: 12
 
-                // Card 1: Local Node Summary
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: heroCol.implicitHeight + 24
-                    color: theme.surface
-                    radius: theme.cardRadius
-                    border.width: 1
-                    border.color: statusRoot.isRunning ? theme.activeCardBorder : theme.softBorder
+                readonly property real gap: 12
+                readonly property real unitW: Math.max(150, (width - gap * 3) / 4)
+                readonly property real span2W: unitW * 2 + gap
 
-                    ColumnLayout {
-                        id: heroCol
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: 12
-                        spacing: 10
+                // =============================================================
+                // Row 1: Hero Mesh Card (2) + TX Traffic Card (1) + RX Card (1)
+                // =============================================================
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: statusCol.gap
+
+                    // Hero Card (2 cols)
+                    UiControls.EtCard {
+                        Layout.preferredWidth: statusCol.span2W
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 168
+                        clip: true
+                        border.width: statusRoot.isRunning ? 1.5 : 1
+                        border.color: statusRoot.isRunning ? theme.activeCardBorder : theme.softBorder
+
+                        // Expressive Organic Cloud Blob Background
+                        Canvas {
+                            anchors.fill: parent
+                            antialiasing: true
+                            property color blobCol: theme.tonalBlob
+                            property bool runningState: statusRoot.isRunning
+                            onBlobColChanged: requestPaint()
+                            onRunningStateChanged: requestPaint()
+                            onWidthChanged: requestPaint()
+                            onHeightChanged: requestPaint()
+                            Component.onCompleted: requestPaint()
+
+                            onPaint: {
+                                if (width <= 4 || height <= 4) return
+                                const ctx = getContext("2d")
+                                if (!ctx) return
+                                ctx.reset()
+                                const c = blobCol
+                                const r = Math.round(c.r * 255)
+                                const g = Math.round(c.g * 255)
+                                const b = Math.round(c.b * 255)
+                                const a = Math.max(0.18, c.a)
+
+                                ctx.beginPath()
+                                ctx.moveTo(width * 0.56, 0)
+                                ctx.bezierCurveTo(
+                                    width * 0.52, height * 0.36,
+                                    width * 0.66, height * 0.42,
+                                    width * 0.60, height * 0.74
+                                )
+                                ctx.bezierCurveTo(
+                                    width * 0.56, height * 0.90,
+                                    width * 0.68, height,
+                                    width * 0.78, height
+                                )
+                                ctx.lineTo(width, height)
+                                ctx.lineTo(width, 0)
+                                ctx.closePath()
+                                ctx.fillStyle = "rgba(" + r + "," + g + "," + b + "," + a + ")"
+                                ctx.fill()
+
+                                ctx.beginPath()
+                                ctx.arc(width * 0.88, height * 0.22, Math.min(width, height) * 0.30, 0, Math.PI * 2)
+                                ctx.fillStyle = "rgba(" + r + "," + g + "," + b + "," + (a * 0.55) + ")"
+                                ctx.fill()
+                            }
+                        }
 
                         RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-
-                            Rectangle {
-                                Layout.preferredWidth: 10
-                                Layout.preferredHeight: 10
-                                Layout.alignment: Qt.AlignVCenter
-                                radius: theme.rounded ? 5 : 0
-                                color: statusRoot.isRunning
-                                    ? "#10B981"
-                                    : (statusRoot.errMsg.length > 0 ? theme.danger : theme.faint)
-                            }
+                            anchors.fill: parent
+                            anchors.margins: 16
+                            spacing: 14
 
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: 1
+                                Layout.fillHeight: true
+                                spacing: 7
 
-                                Text {
+                                // Top status & NAT/Adapter badges
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    text: statusRoot.isRunning
-                                        ? ("运行中" + (statusRoot.devName.length > 0 ? (" · 网卡 " + statusRoot.devName) : ""))
-                                        : "实例未运行"
-                                    color: theme.text
-                                    font.pixelSize: theme.fontSizeSection
-                                    font.weight: Font.DemiBold
-                                    elide: Text.ElideRight
-                                }
+                                    spacing: 6
 
-                                Text {
-                                    visible: Number(statusRoot.rt.myPeerId || 0) > 0
-                                    Layout.fillWidth: true
-                                    text: "Peer ID: " + String(statusRoot.rt.myPeerId || "")
-                                    color: theme.faint
-                                    font.pixelSize: theme.fontSizeCaption
-                                    font.family: "Consolas"
-                                    elide: Text.ElideRight
-                                }
-                            }
-
-                            UiControls.EtButton {
-                                compact: true
-                                text: "VPN Portal"
-                                enabled: statusRoot.isRunning && controller.selectedInstanceId.length > 0
-                                onClicked: statusRoot.openVpnPortalRequested(controller.selectedInstanceId)
-                            }
-
-                            UiControls.EtButton {
-                                visible: !statusRoot.isRunning
-                                compact: true
-                                primaryStyle: true
-                                text: "启动网络"
-                                enabled: !controller.busy && controller.ffiLoaded && controller.selectedInstanceId.length > 0
-                                onClicked: controller.toggleNetwork(controller.selectedInstanceId, true)
-                            }
-
-                            UiControls.EtButton {
-                                visible: statusRoot.isRunning
-                                compact: true
-                                text: "重启"
-                                enabled: !controller.busy && controller.ffiLoaded && controller.selectedInstanceId.length > 0
-                                onClicked: controller.restartNetwork(controller.selectedInstanceId)
-                            }
-
-                            UiControls.EtButton {
-                                visible: statusRoot.isRunning
-                                compact: true
-                                dangerStyle: true
-                                text: "停止"
-                                enabled: !controller.busy && controller.selectedInstanceId.length > 0
-                                onClicked: controller.toggleNetwork(controller.selectedInstanceId, false)
-                            }
-                        }
-
-                        // Error banner
-                        Rectangle {
-                            visible: statusRoot.errMsg.length > 0
-                            Layout.fillWidth: true
-                            implicitHeight: rtErrTxt.implicitHeight + 12
-                            color: theme.withAlpha(theme.danger, theme.dark ? 0.18 : 0.10)
-                            radius: theme.controlRadius
-                            border.width: 1
-                            border.color: theme.withAlpha(theme.danger, 0.50)
-
-                            Text {
-                                id: rtErrTxt
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.verticalCenter: parent.verticalCenter
-                                anchors.leftMargin: 10
-                                anchors.rightMargin: 10
-                                text: "运行错误：" + statusRoot.errMsg
-                                color: theme.danger
-                                font.pixelSize: theme.fontSizeSmall
-                                wrapMode: Text.WordWrap
-                            }
-                        }
-
-                        // 4 Metric Tiles
-                        GridLayout {
-                            Layout.fillWidth: true
-                            columns: statusRoot.width >= 720 ? 4 : 2
-                            columnSpacing: 8
-                            rowSpacing: 8
-
-                            // Tile 1: Virtual IPv4
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 1
-                                implicitHeight: 62
-                                color: theme.cardSurface
-                                radius: Math.min(theme.cardRadius, 8)
-                                border.width: 1
-                                border.color: theme.softBorder
-
-                                ColumnLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 9
-                                    spacing: 3
-
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 4
-
-                                        Text {
-                                            Layout.fillWidth: true
-                                            text: "虚拟 IPv4"
-                                            color: theme.subtext
-                                            font.pixelSize: theme.fontSizeCaption
-                                        }
-
-                                        UiControls.EtButton {
-                                            visible: statusRoot.vIpv4.length > 0
-                                            compact: true
-                                            implicitHeight: 20
-                                            leftPadding: 6
-                                            rightPadding: 6
-                                            text: "复制"
-                                            onClicked: controller.copyText(statusRoot.vIpv4)
-                                        }
+                                    UiControls.EtBadge {
+                                        labelText: statusRoot.heroStatusLabel()
+                                        hasBorder: true
+                                        boldText: true
+                                        dotColor: statusRoot.isRunning
+                                            ? "#10B981"
+                                            : (controller.autoBypassStandby ? theme.accent : theme.faint)
+                                        bgColor: statusRoot.isRunning
+                                            ? theme.successBg
+                                            : (controller.autoBypassStandby ? theme.infoBg : theme.badgeNeutralBg)
+                                        borderColor: statusRoot.isRunning
+                                            ? theme.successBorder
+                                            : (controller.autoBypassStandby ? theme.infoBorder : theme.softBorder)
+                                        textColor: statusRoot.isRunning
+                                            ? theme.successText
+                                            : (controller.autoBypassStandby ? theme.infoText : theme.badgeNeutralText)
                                     }
 
+                                    UiControls.EtBadge {
+                                        visible: statusRoot.natTypeText !== "-"
+                                        labelText: statusRoot.natTypeText
+                                        bgColor: theme.tonalContainer
+                                        textColor: theme.accent
+                                        boldText: true
+                                    }
+
+                                    UiControls.EtBadge {
+                                        visible: statusRoot.devName.length > 0 || Boolean(statusRoot.prof.noTun)
+                                        labelText: statusRoot.devName.length > 0 ? statusRoot.devName : "无 TUN"
+                                        bgColor: theme.cardSurface
+                                        borderColor: theme.softBorder
+                                        textColor: theme.subtext
+                                        hasBorder: true
+                                    }
+                                }
+
+                                // Hero Virtual IPv4 + Copy
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
                                     Text {
-                                        Layout.fillWidth: true
                                         text: statusRoot.vIpv4.length > 0
                                             ? statusRoot.vIpv4
-                                            : (statusRoot.isRunning ? "等待分配..." : "未分配")
-                                        color: statusRoot.vIpv4.length > 0 ? theme.accent : theme.faint
-                                        font.pixelSize: theme.fontSizeBody
+                                            : (statusRoot.isRunning ? "等待分配 IPv4…" : "虚拟 IP 未分配")
+                                        color: statusRoot.vIpv4.length > 0 ? theme.text : theme.subtext
+                                        font.pixelSize: theme.fontSizeHero
                                         font.weight: Font.Bold
                                         font.family: statusRoot.vIpv4.length > 0 ? "Consolas" : Qt.application.font.family
                                         elide: Text.ElideRight
                                     }
+
+                                    UiControls.EtButton {
+                                        visible: statusRoot.vIpv4.length > 0
+                                        compact: true
+                                        tonalStyle: true
+                                        pill: true
+                                        implicitHeight: 22
+                                        leftPadding: 8
+                                        rightPadding: 8
+                                        text: "复制"
+                                        onClicked: controller.copyText(statusRoot.vIpv4)
+                                    }
+
+                                    Item { Layout.fillWidth: true }
                                 }
-                            }
 
-                            // Tile 2: Hostname & Version
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 1
-                                implicitHeight: 62
-                                color: theme.cardSurface
-                                radius: Math.min(theme.cardRadius, 8)
-                                border.width: 1
-                                border.color: theme.softBorder
+                                Item { Layout.fillHeight: true }
 
-                                ColumnLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 9
-                                    spacing: 3
+                                // Bottom Metadata & Quick Actions
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 12
 
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: "主机名 / 内核版本"
-                                        color: theme.subtext
-                                        font.pixelSize: theme.fontSizeCaption
+                                    ColumnLayout {
+                                        spacing: 1
+                                        Text { text: "主机名"; color: theme.faint; font.pixelSize: theme.fontSizeCaption }
+                                        Text {
+                                            text: statusRoot.hostName
+                                            color: theme.text
+                                            font.pixelSize: theme.fontSizeSmall
+                                            font.weight: Font.DemiBold
+                                            elide: Text.ElideRight
+                                        }
                                     }
 
-                                    Text {
+                                    Rectangle { Layout.preferredWidth: 1; Layout.preferredHeight: 24; color: theme.softBorder }
+
+                                    ColumnLayout {
                                         Layout.fillWidth: true
-                                        text: statusRoot.hostName
-                                        color: theme.text
-                                        font.pixelSize: theme.fontSizeBody
-                                        font.weight: Font.DemiBold
-                                        elide: Text.ElideRight
+                                        spacing: 1
+                                        Text { text: "Peer ID / 内核"; color: theme.faint; font.pixelSize: theme.fontSizeCaption }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: (Number(statusRoot.rt.myPeerId || 0) > 0 ? ("#" + statusRoot.rt.myPeerId + " · ") : "")
+                                                + statusRoot.versionText
+                                            color: theme.subtext
+                                            font.pixelSize: theme.fontSizeCaption
+                                            font.family: "Consolas"
+                                            elide: Text.ElideRight
+                                        }
                                     }
 
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: statusRoot.versionText
-                                        color: theme.faint
-                                        font.pixelSize: theme.fontSizeCaption
-                                        elide: Text.ElideRight
-                                    }
-                                }
-                            }
-
-                            // Tile 3: NAT Type & Virtual Adapter
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 1
-                                implicitHeight: 62
-                                color: theme.cardSurface
-                                radius: Math.min(theme.cardRadius, 8)
-                                border.width: 1
-                                border.color: theme.softBorder
-
-                                ColumnLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 9
-                                    spacing: 3
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: "NAT 类型 / 虚拟网卡"
-                                        color: theme.subtext
-                                        font.pixelSize: theme.fontSizeCaption
+                                    UiControls.EtButton {
+                                        visible: statusRoot.isRunning
+                                        compact: true
+                                        subtleStyle: true
+                                        text: "重启"
+                                        enabled: !controller.busy && controller.ffiLoaded && controller.selectedInstanceId.length > 0
+                                        onClicked: controller.restartNetwork(controller.selectedInstanceId)
                                     }
 
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: statusRoot.natTypeText
-                                        color: theme.text
-                                        font.pixelSize: theme.fontSizeBody
-                                        font.weight: Font.DemiBold
-                                        elide: Text.ElideRight
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: statusRoot.devName.length > 0
-                                            ? statusRoot.devName
-                                            : (Boolean(statusRoot.prof.noTun) ? "无 TUN 模式" : "-")
-                                        color: theme.faint
-                                        font.pixelSize: theme.fontSizeCaption
-                                        elide: Text.ElideRight
+                                    UiControls.EtButton {
+                                        compact: true
+                                        tonalStyle: true
+                                        text: "VPN Portal"
+                                        enabled: statusRoot.isRunning && controller.selectedInstanceId.length > 0
+                                        onClicked: statusRoot.openVpnPortalRequested(controller.selectedInstanceId)
                                     }
                                 }
                             }
 
-                            // Tile 4: Total Traffic Tx / Rx
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 1
-                                implicitHeight: 62
-                                color: theme.cardSurface
-                                radius: Math.min(theme.cardRadius, 8)
-                                border.width: 1
-                                border.color: theme.softBorder
-
-                                ColumnLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 9
-                                    spacing: 3
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: "总流量（上行 / 下行）"
-                                        color: theme.subtext
-                                        font.pixelSize: theme.fontSizeCaption
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: "↑ " + statusRoot.txText
-                                        color: theme.text
-                                        font.pixelSize: theme.fontSizeSmall
-                                        font.weight: Font.DemiBold
-                                        font.family: "Consolas"
-                                        elide: Text.ElideRight
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: "↓ " + statusRoot.rxText
-                                        color: theme.accent
-                                        font.pixelSize: theme.fontSizeSmall
-                                        font.weight: Font.DemiBold
-                                        font.family: "Consolas"
-                                        elide: Text.ElideRight
-                                    }
-                                }
+                            // Signature FlClash Scalloped Play/Pause FAB
+                            UiControls.EtScallopedFab {
+                                Layout.alignment: Qt.AlignVCenter
+                                implicitWidth: 68
+                                implicitHeight: 68
+                                active: statusRoot.isRunning
+                                busy: controller.busy
+                                enabled: controller.ffiLoaded && controller.selectedInstanceId.length > 0
+                                onClicked: controller.toggleNetwork(controller.selectedInstanceId, !statusRoot.isRunning)
                             }
                         }
+                    }
 
-                        // Listeners & Proxy CIDRs
-                        Flow {
-                            visible: statusRoot.listenersList.length > 0 || statusRoot.proxyCidrsList.length > 0
-                            Layout.fillWidth: true
+                    // TX Upload Card (1 col)
+                    UiControls.EtCard {
+                        Layout.preferredWidth: statusCol.unitW
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 168
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 14
                             spacing: 6
 
-                            Text {
-                                visible: statusRoot.listenersList.length > 0
-                                height: 22
-                                verticalAlignment: Text.AlignVCenter
-                                text: "监听地址:"
-                                color: theme.subtext
-                                font.pixelSize: theme.fontSizeCaption
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text {
+                                    text: "↑ 上行累计"
+                                    color: theme.chartUpload
+                                    font.pixelSize: theme.fontSizeSmall
+                                    font.weight: Font.DemiBold
+                                }
+                                Item { Layout.fillWidth: true }
+                                UiControls.EtBadge {
+                                    labelText: "TX"
+                                    badgeHeight: 19
+                                    horizontalPad: 7
+                                    boldText: true
+                                    bgColor: theme.withAlpha(theme.chartUpload, theme.dark ? 0.22 : 0.14)
+                                    textColor: theme.chartUpload
+                                }
                             }
 
-                            Repeater {
-                                model: statusRoot.listenersList
-                                delegate: UiControls.EtBadge {
-                                    required property var modelData
-                                    labelText: String(modelData)
-                                    maxLabelWidth: 260
-                                    bgColor: theme.cardSurface
-                                    borderColor: theme.softBorder
-                                    textColor: theme.text
-                                    hasBorder: true
+                            Item { Layout.fillHeight: true }
 
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: controller.copyText(String(modelData))
-                                    }
+                            Text {
+                                Layout.fillWidth: true
+                                text: statusRoot.txText
+                                color: theme.text
+                                font.pixelSize: 22
+                                font.weight: Font.Bold
+                                font.family: "Consolas"
+                                elide: Text.ElideRight
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 4
+                                radius: 2
+                                color: theme.withAlpha(theme.chartUpload, theme.dark ? 0.24 : 0.18)
+                                Rectangle {
+                                    width: statusRoot.isRunning ? parent.width * 0.65 : parent.width * 0.15
+                                    height: parent.height
+                                    radius: 2
+                                    color: theme.chartUpload
                                 }
                             }
 
                             Text {
-                                visible: statusRoot.proxyCidrsList.length > 0
-                                height: 22
-                                verticalAlignment: Text.AlignVCenter
-                                text: "子网代理:"
-                                color: theme.subtext
+                                Layout.fillWidth: true
+                                text: "本组网实例累计发送流量"
+                                color: theme.faint
                                 font.pixelSize: theme.fontSizeCaption
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+
+                    // RX Download Card (1 col)
+                    UiControls.EtCard {
+                        Layout.preferredWidth: statusCol.unitW
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 168
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 14
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text {
+                                    text: "↓ 下行累计"
+                                    color: theme.chartDownload
+                                    font.pixelSize: theme.fontSizeSmall
+                                    font.weight: Font.DemiBold
+                                }
+                                Item { Layout.fillWidth: true }
+                                UiControls.EtBadge {
+                                    labelText: "RX"
+                                    badgeHeight: 19
+                                    horizontalPad: 7
+                                    boldText: true
+                                    bgColor: theme.withAlpha(theme.chartDownload, theme.dark ? 0.22 : 0.14)
+                                    textColor: theme.chartDownload
+                                }
                             }
 
-                            Repeater {
-                                model: statusRoot.proxyCidrsList
-                                delegate: UiControls.EtBadge {
-                                    required property var modelData
-                                    labelText: String(modelData)
-                                    maxLabelWidth: 220
-                                    bgColor: theme.infoBg
-                                    borderColor: theme.infoBorder
-                                    textColor: theme.infoText
-                                    hasBorder: true
+                            Item { Layout.fillHeight: true }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: statusRoot.rxText
+                                color: theme.text
+                                font.pixelSize: 22
+                                font.weight: Font.Bold
+                                font.family: "Consolas"
+                                elide: Text.ElideRight
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 4
+                                radius: 2
+                                color: theme.withAlpha(theme.chartDownload, theme.dark ? 0.24 : 0.18)
+                                Rectangle {
+                                    width: statusRoot.isRunning ? parent.width * 0.72 : parent.width * 0.15
+                                    height: parent.height
+                                    radius: 2
+                                    color: theme.chartDownload
                                 }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: "本组网实例累计接收流量"
+                                color: theme.faint
+                                font.pixelSize: theme.fontSizeCaption
+                                elide: Text.ElideRight
                             }
                         }
                     }
                 }
 
-                // Card 2: Online Peers Detail Table
-                Rectangle {
+                // Runtime Error Banner (if any)
+                UiControls.EtCard {
+                    visible: statusRoot.errMsg.length > 0
                     Layout.fillWidth: true
-                    implicitHeight: peerCardCol.implicitHeight + 24
-                    color: theme.surface
-                    radius: theme.cardRadius
-                    border.width: 1
-                    border.color: theme.softBorder
+                    implicitHeight: rtErrTxt.implicitHeight + 16
+                    customRadius: 11
+                    color: theme.withAlpha(theme.danger, theme.dark ? 0.18 : 0.10)
+                    border.color: theme.withAlpha(theme.danger, 0.50)
+
+                    Text {
+                        id: rtErrTxt
+                        anchors.left: parent.left; anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 12; anchors.rightMargin: 12
+                        text: "运行错误：" + statusRoot.errMsg
+                        color: theme.danger
+                        font.pixelSize: theme.fontSizeSmall
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                // =============================================================
+                // Row 2: 4 Equal Bento Info Cards (1 : 1 : 1 : 1)
+                // =============================================================
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: statusCol.gap
+
+                    // Card 1: Peers & P2P Direct Stats
+                    UiControls.EtCard {
+                        Layout.preferredWidth: statusCol.unitW
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 118
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 13
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text { Layout.fillWidth: true; text: "对等节点"; color: theme.subtext; font.pixelSize: theme.fontSizeSmall; font.weight: Font.DemiBold }
+                                UiControls.EtBadge {
+                                    labelText: "P2P " + statusRoot.p2pCount
+                                    badgeHeight: 19
+                                    horizontalPad: 7
+                                    boldText: true
+                                    bgColor: statusRoot.p2pCount > 0 ? theme.successBg : theme.badgeNeutralBg
+                                    textColor: statusRoot.p2pCount > 0 ? theme.successText : theme.badgeNeutralText
+                                }
+                            }
+
+                            Text {
+                                text: controller.peerModel.totalCount + " 个在线"
+                                color: theme.text
+                                font.pixelSize: 19
+                                font.weight: Font.Bold
+                            }
+
+                            Item { Layout.fillHeight: true }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: statusRoot.isRunning ? "含本机与已发现的远端节点" : "启动组网后自动发现节点"
+                                color: theme.faint
+                                font.pixelSize: theme.fontSizeCaption
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+
+                    // Card 2: Routed Proxy CIDRs
+                    UiControls.EtCard {
+                        Layout.preferredWidth: statusCol.unitW
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 118
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 13
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text { Layout.fillWidth: true; text: "子网代理网段"; color: theme.subtext; font.pixelSize: theme.fontSizeSmall; font.weight: Font.DemiBold }
+                                UiControls.EtBadge {
+                                    labelText: String(statusRoot.proxyCidrsList.length)
+                                    badgeHeight: 19
+                                    horizontalPad: 6
+                                    bgColor: theme.infoBg
+                                    textColor: theme.infoText
+                                    boldText: true
+                                }
+                            }
+
+                            Text {
+                                visible: statusRoot.proxyCidrsList.length === 0
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                verticalAlignment: Text.AlignVCenter
+                                text: "未配置本机子网导出"
+                                color: theme.faint
+                                font.pixelSize: theme.fontSizeCaption
+                            }
+
+                            Flow {
+                                visible: statusRoot.proxyCidrsList.length > 0
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                spacing: 4
+                                clip: true
+
+                                Repeater {
+                                    model: statusRoot.proxyCidrsList
+                                    delegate: UiControls.EtBadge {
+                                        required property var modelData
+                                        labelText: String(modelData)
+                                        badgeHeight: 20
+                                        horizontalPad: 6
+                                        maxLabelWidth: 140
+                                        bgColor: theme.infoBg
+                                        borderColor: theme.infoBorder
+                                        textColor: theme.infoText
+                                        hasBorder: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Card 3: Listeners
+                    UiControls.EtCard {
+                        Layout.preferredWidth: statusCol.unitW
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 118
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 13
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text { Layout.fillWidth: true; text: "监听端口"; color: theme.subtext; font.pixelSize: theme.fontSizeSmall; font.weight: Font.DemiBold }
+                                UiControls.EtBadge {
+                                    labelText: String(statusRoot.listenersList.length)
+                                    badgeHeight: 19
+                                    horizontalPad: 6
+                                    bgColor: theme.tonalContainer
+                                    textColor: theme.accent
+                                    boldText: true
+                                }
+                            }
+
+                            Text {
+                                visible: statusRoot.listenersList.length === 0
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                verticalAlignment: Text.AlignVCenter
+                                text: "无活跃监听端口"
+                                color: theme.faint
+                                font.pixelSize: theme.fontSizeCaption
+                            }
+
+                            Flow {
+                                visible: statusRoot.listenersList.length > 0
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                spacing: 4
+                                clip: true
+
+                                Repeater {
+                                    model: statusRoot.listenersList
+                                    delegate: UiControls.EtBadge {
+                                        required property var modelData
+                                        labelText: String(modelData)
+                                        badgeHeight: 20
+                                        horizontalPad: 6
+                                        maxLabelWidth: 150
+                                        bgColor: theme.cardSurface
+                                        borderColor: theme.softBorder
+                                        textColor: theme.text
+                                        hasBorder: true
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: controller.copyText(String(modelData))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Card 4: Smart Auto-Bypass Quick Card
+                    UiControls.EtCard {
+                        Layout.preferredWidth: statusCol.unitW
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 118
+                        tonal: true
+                        interactive: true
+                        hovered: bypassQuickMouse.containsMouse
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 13
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text { Layout.fillWidth: true; text: "智能避让"; color: theme.subtext; font.pixelSize: theme.fontSizeSmall; font.weight: Font.DemiBold }
+                                Text { text: "配置 →"; color: theme.accent; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold }
+                            }
+
+                            UiControls.EtBadge {
+                                labelText: statusRoot.autoBypassLabel()
+                                boldText: true
+                                hasBorder: true
+                                bgColor: controller.autoBypassStandby
+                                    ? theme.infoBg
+                                    : (controller.autoBypassState === "active" || controller.autoBypassState === "forced_on"
+                                        ? theme.successBg : theme.badgeNeutralBg)
+                                borderColor: controller.autoBypassStandby
+                                    ? theme.infoBorder
+                                    : (controller.autoBypassState === "active" || controller.autoBypassState === "forced_on"
+                                        ? theme.successBorder : theme.softBorder)
+                                textColor: controller.autoBypassStandby
+                                    ? theme.infoText
+                                    : (controller.autoBypassState === "active" || controller.autoBypassState === "forced_on"
+                                        ? theme.successText : theme.badgeNeutralText)
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                text: controller.autoBypassReason || "点击进入物理网卡智能避让配置"
+                                color: theme.subtext
+                                font.pixelSize: theme.fontSizeCaption
+                                elide: Text.ElideRight
+                                maximumLineCount: 2
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+
+                        MouseArea {
+                            id: bypassQuickMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: statusRoot.openAutoBypassRequested()
+                        }
+                    }
+                }
+
+                // =============================================================
+                // Row 3: Online Peers Table Card
+                // =============================================================
+                UiControls.EtCard {
+                    Layout.fillWidth: true
+                    implicitHeight: peerCardCol.implicitHeight + 28
 
                     ColumnLayout {
                         id: peerCardCol
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        anchors.margins: 12
+                        anchors.margins: 14
                         spacing: 8
 
                         RowLayout {
@@ -455,13 +728,16 @@ Item {
                                 text: "在线对等节点"
                                 color: theme.text
                                 font.pixelSize: theme.fontSizeSection
-                                font.weight: Font.DemiBold
+                                font.weight: Font.Bold
                             }
 
                             UiControls.EtBadge {
                                 labelText: peerRepeater.count + " 个"
                                 horizontalPad: 7
                                 badgeHeight: 20
+                                bgColor: theme.tonalContainer
+                                textColor: theme.accent
+                                boldText: true
                             }
 
                             Item { Layout.fillWidth: true }
@@ -469,7 +745,7 @@ Item {
                             UiControls.EtTextField {
                                 id: peerFilterField
                                 Layout.preferredWidth: 230
-                                implicitHeight: 28
+                                implicitHeight: 30
                                 font.pixelSize: theme.fontSizeSmall
                                 placeholderText: "筛选 IP / 主机名 / 协议 / NAT..."
                                 onTextChanged: controller.peerModel.setFilterText(text)
@@ -481,7 +757,7 @@ Item {
                             Layout.fillWidth: true
                             implicitHeight: 30
                             color: theme.cardSurface
-                            radius: theme.controlRadius
+                            radius: theme.rounded ? 9 : 0
                             border.width: 1
                             border.color: theme.softBorder
 
@@ -491,46 +767,14 @@ Item {
                                 anchors.rightMargin: 10
                                 spacing: 6
 
-                                Text {
-                                    Layout.preferredWidth: 112; Layout.minimumWidth: 92
-                                    text: "虚拟 IP"
-                                    color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold
-                                }
-                                Text {
-                                    Layout.fillWidth: true; Layout.minimumWidth: 86
-                                    text: "主机名 / 版本"
-                                    color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold
-                                }
-                                Text {
-                                    Layout.preferredWidth: 64; Layout.minimumWidth: 56
-                                    text: "连接方式"
-                                    color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold
-                                }
-                                Text {
-                                    Layout.preferredWidth: 50; Layout.minimumWidth: 42
-                                    text: "协议"
-                                    color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold
-                                }
-                                Text {
-                                    Layout.preferredWidth: 58; Layout.minimumWidth: 46
-                                    text: "延迟"
-                                    color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold
-                                }
-                                Text {
-                                    Layout.preferredWidth: 46; Layout.minimumWidth: 38
-                                    text: "丢包"
-                                    color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold
-                                }
-                                Text {
-                                    Layout.preferredWidth: 86; Layout.minimumWidth: 72
-                                    text: "上行 / 下行"
-                                    color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold
-                                }
-                                Text {
-                                    Layout.preferredWidth: 72; Layout.minimumWidth: 58
-                                    text: "NAT 类型"
-                                    color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold
-                                }
+                                Text { Layout.preferredWidth: 112; Layout.minimumWidth: 92; text: "虚拟 IP"; color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold }
+                                Text { Layout.fillWidth: true; Layout.minimumWidth: 86; text: "主机名 / 版本"; color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold }
+                                Text { Layout.preferredWidth: 64; Layout.minimumWidth: 56; text: "连接方式"; color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold }
+                                Text { Layout.preferredWidth: 50; Layout.minimumWidth: 42; text: "协议"; color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold }
+                                Text { Layout.preferredWidth: 58; Layout.minimumWidth: 46; text: "延迟"; color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold }
+                                Text { Layout.preferredWidth: 46; Layout.minimumWidth: 38; text: "丢包"; color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold }
+                                Text { Layout.preferredWidth: 86; Layout.minimumWidth: 72; text: "上行 / 下行"; color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold }
+                                Text { Layout.preferredWidth: 72; Layout.minimumWidth: 58; text: "NAT 类型"; color: theme.subtext; font.pixelSize: theme.fontSizeCaption; font.weight: Font.DemiBold }
                             }
                         }
 
@@ -539,7 +783,7 @@ Item {
                             Layout.fillWidth: true
                             implicitHeight: 54
                             color: theme.cardSurface
-                            radius: theme.controlRadius
+                            radius: theme.rounded ? 10 : 0
                             border.width: 1
                             border.color: theme.softBorder
 
@@ -547,7 +791,7 @@ Item {
                                 anchors.centerIn: parent
                                 text: statusRoot.isRunning
                                     ? (peerFilterField.text.trim().length > 0 ? "无匹配条件的在线节点" : "暂无其他在线节点，正在等待对等端连接...")
-                                    : "当前网络未启动，点击上方“启动网络”查看在线节点"
+                                    : "当前网络未启动，点击上方花瓣启停按钮启动组网"
                                 color: theme.faint
                                 font.pixelSize: theme.fontSizeSmall
                             }
@@ -569,7 +813,7 @@ Item {
                                     color: model.isSelf
                                         ? theme.activeCardBg
                                         : (index % 2 === 1 ? theme.cardSurface : theme.surface)
-                                    radius: theme.controlRadius
+                                    radius: theme.rounded ? 10 : 0
                                     border.width: 1
                                     border.color: model.isSelf ? theme.activeCardBorder : theme.softBorder
 
@@ -721,7 +965,7 @@ Item {
                                             Text {
                                                 Layout.fillWidth: true
                                                 text: "↑ " + (model.txText.length > 0 ? model.txText : "0 B")
-                                                color: theme.subtext
+                                                color: theme.chartUpload
                                                 font.pixelSize: theme.fontSizeCaption
                                                 font.family: "Consolas"
                                                 elide: Text.ElideRight
@@ -729,7 +973,7 @@ Item {
                                             Text {
                                                 Layout.fillWidth: true
                                                 text: "↓ " + (model.rxText.length > 0 ? model.rxText : "0 B")
-                                                color: theme.accent
+                                                color: theme.chartDownload
                                                 font.pixelSize: theme.fontSizeCaption
                                                 font.family: "Consolas"
                                                 elide: Text.ElideRight
@@ -752,21 +996,19 @@ Item {
                     }
                 }
 
-                // Card 3: Event Log Timeline
-                Rectangle {
+                // =============================================================
+                // Row 4: Collapsible Event Log Timeline Card
+                // =============================================================
+                UiControls.EtCard {
                     Layout.fillWidth: true
-                    implicitHeight: eventCardCol.implicitHeight + 24
-                    color: theme.surface
-                    radius: theme.cardRadius
-                    border.width: 1
-                    border.color: theme.softBorder
+                    implicitHeight: eventCardCol.implicitHeight + 28
 
                     ColumnLayout {
                         id: eventCardCol
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        anchors.margins: 12
+                        anchors.margins: 14
                         spacing: 8
 
                         RowLayout {
@@ -774,22 +1016,26 @@ Item {
                             spacing: 8
 
                             Text {
-                                text: "事件日志时间轴"
+                                text: "实时组网事件流"
                                 color: theme.text
                                 font.pixelSize: theme.fontSizeSection
-                                font.weight: Font.DemiBold
+                                font.weight: Font.Bold
                             }
 
                             UiControls.EtBadge {
                                 labelText: eventRepeater.count + " 条"
                                 horizontalPad: 7
                                 badgeHeight: 20
+                                bgColor: theme.tonalContainer
+                                textColor: theme.accent
+                                boldText: true
                             }
 
                             Item { Layout.fillWidth: true }
 
                             UiControls.EtButton {
                                 compact: true
+                                subtleStyle: true
                                 text: statusRoot.eventsExpanded ? "收起 ▴" : "展开 ▾"
                                 onClicked: statusRoot.eventsExpanded = !statusRoot.eventsExpanded
                             }
@@ -805,7 +1051,7 @@ Item {
                                 Layout.fillWidth: true
                                 implicitHeight: 46
                                 color: theme.cardSurface
-                                radius: theme.controlRadius
+                                radius: theme.rounded ? 10 : 0
                                 border.width: 1
                                 border.color: theme.softBorder
 
@@ -826,7 +1072,7 @@ Item {
                                     Layout.fillWidth: true
                                     implicitHeight: evCol.implicitHeight + 14
                                     color: theme.cardSurface
-                                    radius: theme.controlRadius
+                                    radius: theme.rounded ? 10 : 0
                                     border.width: 1
                                     border.color: theme.softBorder
 
@@ -881,6 +1127,7 @@ Item {
                                             UiControls.EtButton {
                                                 visible: model.rawJson.length > 0
                                                 compact: true
+                                                subtleStyle: true
                                                 implicitHeight: 22
                                                 text: evBox.jsonExpanded ? "隐藏 JSON" : "JSON ▾"
                                                 onClicked: evBox.jsonExpanded = !evBox.jsonExpanded
@@ -892,7 +1139,7 @@ Item {
                                             Layout.fillWidth: true
                                             implicitHeight: evJsonCol.implicitHeight + 12
                                             color: theme.page
-                                            radius: Math.min(theme.controlRadius, 6)
+                                            radius: theme.rounded ? 8 : 0
                                             border.width: 1
                                             border.color: theme.softBorder
 

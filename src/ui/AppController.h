@@ -90,7 +90,7 @@ public:
     bool busy() const { return m_pendingTasks > 0; }
     bool ffiLoaded() const { return m_ffi.isLoaded(); }
     QString ffiErrorText() const { return m_ffiErrorText; }
-    QString appVersion() const { return QStringLiteral("0.2.0"); }
+    QString appVersion() const { return QStringLiteral("0.3.0"); }
     QString coreVersionText() const;
     QString selectedInstanceId() const { return m_selectedInstanceId; }
     QVariantMap selectedProfile() const;

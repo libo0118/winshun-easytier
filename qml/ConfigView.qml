@@ -366,13 +366,12 @@ Item {
                     spacing: 12
 
                     // Raw TOML Mode Notice Banner
-                    Rectangle {
+                    UiControls.EtCard {
                         visible: configRoot.dRawTomlMode
                         Layout.fillWidth: true
-                        implicitHeight: rawBannerRow.implicitHeight + 16
+                        implicitHeight: rawBannerRow.implicitHeight + 18
+                        customRadius: 12
                         color: theme.infoBg
-                        radius: theme.cardRadius
-                        border.width: 1
                         border.color: theme.infoBorder
 
                         RowLayout {
@@ -410,13 +409,9 @@ Item {
                     }
 
                     // Basic Configuration Card
-                    Rectangle {
+                    UiControls.EtCard {
                         Layout.fillWidth: true
-                        implicitHeight: basicCol.implicitHeight + 24
-                        color: theme.surface
-                        radius: theme.cardRadius
-                        border.width: 1
-                        border.color: theme.softBorder
+                        implicitHeight: basicCol.implicitHeight + 28
 
                         ColumnLayout {
                             id: basicCol
@@ -705,13 +700,9 @@ Item {
                     }
 
                     // Collapsible Advanced Configuration Card
-                    Rectangle {
+                    UiControls.EtCard {
                         Layout.fillWidth: true
-                        implicitHeight: advCardCol.implicitHeight + 24
-                        color: theme.surface
-                        radius: theme.cardRadius
-                        border.width: 1
-                        border.color: theme.softBorder
+                        implicitHeight: advCardCol.implicitHeight + 28
 
                         ColumnLayout {
                             id: advCardCol
@@ -1257,13 +1248,9 @@ Item {
         }
 
         // Bottom Sticky Action Bar
-        Rectangle {
+        UiControls.EtCard {
             Layout.fillWidth: true
-            implicitHeight: actionRow.implicitHeight + 16
-            color: theme.surface
-            radius: theme.cardRadius
-            border.width: 1
-            border.color: theme.softBorder
+            implicitHeight: actionRow.implicitHeight + 20
 
             RowLayout {
                 id: actionRow

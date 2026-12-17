@@ -8,8 +8,8 @@ Popup {
     focus: true
     padding: 0
     anchors.centerIn: Overlay.overlay
-    width: Math.min(620, Overlay.overlay ? Overlay.overlay.width - 36 : 620)
-    height: Math.min(540, Overlay.overlay ? Overlay.overlay.height - 36 : 540)
+    width: Math.max(320, Math.min(620, Overlay.overlay ? Overlay.overlay.width - 36 : 620))
+    height: Math.max(280, Math.min(540, Overlay.overlay ? Overlay.overlay.height - 36 : 540))
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     property string targetInstanceId: ""
@@ -71,10 +71,8 @@ Popup {
         color: theme.withAlpha("#000000", theme.dark ? 0.52 : 0.28)
     }
 
-    background: Rectangle {
+    background: UiControls.EtCard {
         color: theme.surface
-        radius: theme.cardRadius
-        border.width: 1
         border.color: theme.windowEdge
     }
 

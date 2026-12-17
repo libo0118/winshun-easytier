@@ -193,7 +193,7 @@ int main(int argc, char* argv[])
     QGuiApplication app(argc, argv);
     QCoreApplication::setApplicationName(QStringLiteral("EasyTierPlugin"));
     QCoreApplication::setOrganizationName(QStringLiteral("libo0118"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.1"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.3.0"));
     app.setWindowIcon(QIcon(QStringLiteral(":/et/icon.png")));
     app.setQuitOnLastWindowClosed(standalone);
 

@@ -5,10 +5,10 @@ import QtQuick.Layouts
 ApplicationWindow {
     id: root
     visible: false
-    width: 1040
-    height: 700
-    minimumWidth: 860
-    minimumHeight: 580
+    width: 1080
+    height: 720
+    minimumWidth: 880
+    minimumHeight: 600
     color: theme.page
     title: "EasyTier 异地组网"
 
@@ -37,6 +37,17 @@ ApplicationWindow {
             return String(p.networkName)
         }
         return "未选择网络"
+    }
+
+    function autoBypassShortLabel() {
+        const st = controller.autoBypassState
+        if (st === "standby") return "自动待机"
+        if (st === "active") return "自动运行"
+        if (st === "forced_on") return "强制开启"
+        if (st === "forced_off") return "强制待机"
+        if (st === "no_network") return "等待网络"
+        if (st === "probing") return "探测中"
+        return "未启用"
     }
 
     onClosing: (close) => {
@@ -69,37 +80,52 @@ ApplicationWindow {
         anchors.fill: parent
         spacing: 0
 
-        // Left Sidebar (248px)
+        // =====================================================================
+        // Left Sidebar (236px, FlClash Material 3 Expressive Style)
+        // =====================================================================
         Rectangle {
             id: sidebar
-            Layout.preferredWidth: 248
-            Layout.minimumWidth: 248
-            Layout.maximumWidth: 248
+            Layout.preferredWidth: 236
+            Layout.minimumWidth: 236
+            Layout.maximumWidth: 236
             Layout.fillHeight: true
             color: theme.sidebarBackground
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 12
+                anchors.topMargin: 16
+                anchors.bottomMargin: 12
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
                 spacing: 10
 
-                // Brand + Badges
+                // Brand Header
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 8
 
                     RowLayout {
                         Layout.fillWidth: true
+                        Layout.leftMargin: 2
+                        Layout.rightMargin: 2
                         spacing: 10
 
-                        Image {
-                            source: "qrc:/et/icon.png"
-                            Layout.preferredWidth: 30
-                            Layout.preferredHeight: 30
-                            sourceSize.width: 60
-                            sourceSize.height: 60
-                            fillMode: Image.PreserveAspectFit
-                            smooth: true
+                        Rectangle {
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 36
+                            radius: theme.rounded ? 11 : 0
+                            color: theme.tonalContainer
+
+                            Image {
+                                anchors.centerIn: parent
+                                width: 24
+                                height: 24
+                                source: "qrc:/et/icon.png"
+                                sourceSize.width: 48
+                                sourceSize.height: 48
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                            }
                         }
 
                         ColumnLayout {
@@ -117,7 +143,7 @@ ApplicationWindow {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: controller.coreVersionText
+                                text: "v" + controller.appVersion + " · " + controller.coreVersionText
                                 color: theme.subtext
                                 font.pixelSize: theme.fontSizeCaption
                                 elide: Text.ElideRight
@@ -125,12 +151,14 @@ ApplicationWindow {
                         }
                     }
 
-                    Flow {
+                    RowLayout {
                         Layout.fillWidth: true
                         spacing: 6
 
                         UiControls.EtBadge {
-                            labelText: controller.isElevated ? "管理员权限" : "标准权限"
+                            labelText: controller.isElevated ? "管理员" : "标准权限"
+                            badgeHeight: 20
+                            horizontalPad: 7
                             bgColor: controller.isElevated ? theme.successBg : theme.warningBg
                             borderColor: controller.isElevated ? theme.successBorder : theme.warningBorder
                             textColor: controller.isElevated ? theme.successText : theme.warningText
@@ -140,6 +168,8 @@ ApplicationWindow {
 
                         UiControls.EtBadge {
                             labelText: controller.ffiLoaded ? "FFI 就绪" : "FFI 缺失"
+                            badgeHeight: 20
+                            horizontalPad: 7
                             bgColor: controller.ffiLoaded
                                 ? theme.infoBg
                                 : theme.withAlpha(theme.danger, theme.dark ? 0.22 : 0.12)
@@ -150,6 +180,8 @@ ApplicationWindow {
                             hasBorder: true
                             boldText: true
                         }
+
+                        Item { Layout.fillWidth: true }
                     }
                 }
 
@@ -159,15 +191,15 @@ ApplicationWindow {
                     color: theme.softBorder
                 }
 
-                // Network list header
+                // Network Instances Header
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
 
                     Text {
-                        text: controller.remoteMode ? "远程托管实例" : "网络列表"
+                        text: controller.remoteMode ? "远程托管实例" : "组网实例"
                         color: theme.subtext
-                        font.pixelSize: theme.fontSizeSmall
+                        font.pixelSize: theme.fontSizeCaption
                         font.weight: Font.DemiBold
                     }
 
@@ -175,6 +207,9 @@ ApplicationWindow {
                         labelText: controller.runningCount + "/" + controller.totalCount
                         horizontalPad: 6
                         badgeHeight: 18
+                        bgColor: theme.tonalContainer
+                        textColor: theme.accent
+                        boldText: true
                     }
 
                     Item { Layout.fillWidth: true }
@@ -183,16 +218,21 @@ ApplicationWindow {
                         visible: !controller.remoteMode
                         compact: true
                         primaryStyle: true
+                        pill: true
+                        implicitHeight: 24
+                        leftPadding: 9
+                        rightPadding: 9
                         text: "+ 新建"
                         enabled: !controller.busy
                         onClicked: {
+                            controller.setAutoBypassMode(false)
                             controller.createNetwork()
                             root.activeTab = 1
                         }
                     }
                 }
 
-                // Multi-network card list
+                // Compact Network Instance Cards
                 ScrollView {
                     id: sidebarListScroll
                     Layout.fillWidth: true
@@ -213,14 +253,12 @@ ApplicationWindow {
                             anchors.rightMargin: 4
                             spacing: 6
 
-                            Rectangle {
+                            UiControls.EtCard {
                                 visible: controller.totalCount === 0
                                 Layout.fillWidth: true
                                 implicitHeight: 62
+                                customRadius: 11
                                 color: theme.cardSurface
-                                radius: Math.min(theme.cardRadius, 8)
-                                border.width: 1
-                                border.color: theme.softBorder
 
                                 Text {
                                     anchors.centerIn: parent
@@ -237,18 +275,17 @@ ApplicationWindow {
 
                             Repeater {
                                 model: controller.networkModel
-                                delegate: Rectangle {
+                                delegate: UiControls.EtCard {
                                     id: netCard
                                     Layout.fillWidth: true
                                     implicitHeight: cardInnerCol.implicitHeight + 16
-                                    color: model.isSelected
-                                        ? theme.activeCardBg
-                                        : (cardMouse.containsMouse ? theme.hover : theme.surface)
-                                    radius: Math.min(theme.cardRadius, 8)
-                                    border.width: model.isSelected ? 1.5 : 1
+                                    customRadius: 11
+                                    highlighted: Boolean(model.isSelected)
+                                    interactive: true
+                                    hovered: cardMouse.containsMouse
                                     border.color: model.isSelected
                                         ? theme.activeCardBorder
-                                        : (model.hasError ? theme.withAlpha(theme.danger, 0.55) : theme.softBorder)
+                                        : (model.hasError ? theme.withAlpha(theme.danger, 0.55) : (cardMouse.containsMouse ? theme.accent : theme.softBorder))
 
                                     MouseArea {
                                         id: cardMouse
@@ -257,6 +294,9 @@ ApplicationWindow {
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: {
                                             controller.selectNetwork(model.instanceId)
+                                            if (controller.autoBypassMode) {
+                                                controller.setAutoBypassMode(false)
+                                            }
                                             if (controller.remoteMode && !model.isRemoteManaged) {
                                                 controller.setRemoteMode(false)
                                             }
@@ -276,10 +316,10 @@ ApplicationWindow {
                                             spacing: 6
 
                                             Rectangle {
-                                                Layout.preferredWidth: 8
-                                                Layout.preferredHeight: 8
+                                                Layout.preferredWidth: 7
+                                                Layout.preferredHeight: 7
                                                 Layout.alignment: Qt.AlignVCenter
-                                                radius: theme.rounded ? 4 : 0
+                                                radius: theme.rounded ? 3.5 : 0
                                                 color: model.running
                                                     ? "#10B981"
                                                     : (model.hasError ? theme.danger : theme.faint)
@@ -291,7 +331,7 @@ ApplicationWindow {
                                                 text: model.instanceName.length > 0
                                                     ? model.instanceName
                                                     : (model.networkName.length > 0 ? model.networkName : "未命名网络")
-                                                color: theme.text
+                                                color: model.isSelected ? theme.accent : theme.text
                                                 font.pixelSize: theme.fontSizeSmall
                                                 font.weight: model.isSelected ? Font.Bold : Font.DemiBold
                                                 elide: Text.ElideRight
@@ -299,15 +339,13 @@ ApplicationWindow {
 
                                             UiControls.EtSwitch {
                                                 id: netSwitch
-                                                Layout.preferredWidth: 36
-                                                Layout.minimumWidth: 36
                                                 Layout.alignment: Qt.AlignVCenter
-                                                checked: model.running
                                                 enabled: !controller.busy && controller.ffiLoaded && !model.isRemoteManaged
-                                                onToggled: {
-                                                    const nextState = netSwitch.checked
-                                                    netSwitch.checked = Qt.binding(function() { return model.running })
-                                                    controller.toggleNetwork(model.instanceId, nextState)
+                                                onToggled: controller.toggleNetwork(model.instanceId, checked)
+                                                Binding {
+                                                    target: netSwitch
+                                                    property: "checked"
+                                                    value: model.running
                                                 }
                                             }
                                         }
@@ -383,6 +421,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         compact: true
+                        tonalStyle: true
                         text: "全部启动"
                         enabled: !controller.busy && controller.ffiLoaded && controller.totalCount > 0
                         onClicked: controller.startAllNetworks()
@@ -404,63 +443,161 @@ ApplicationWindow {
                     color: theme.softBorder
                 }
 
-                // Local vs Remote Mode Toggle
-                Rectangle {
+                // Bottom Mode Navigation Capsules (Local / Remote / Auto-Bypass)
+                ColumnLayout {
                     Layout.fillWidth: true
-                    implicitHeight: 32
-                    color: theme.cardSurface
-                    radius: theme.controlRadius
-                    border.width: 1
-                    border.color: theme.softBorder
+                    spacing: 4
 
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.margins: 3
-                        spacing: 3
+                    // Nav 1: Local Mesh
+                    Rectangle {
+                        id: navLocalBtn
+                        readonly property bool active: !controller.remoteMode && !controller.autoBypassMode
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 36
+                        radius: theme.rounded ? 11 : 0
+                        color: active ? theme.navActiveBg : (navLocalMouse.containsMouse ? theme.hover : "transparent")
+                        Behavior on color { ColorAnimation { duration: 100 } }
 
-                        UiControls.EtButton {
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            Layout.fillHeight: true
-                            compact: true
-                            primaryStyle: !controller.remoteMode && !controller.autoBypassMode
-                            subtleStyle: controller.remoteMode || controller.autoBypassMode
-                            text: "本地组网"
+                        Rectangle {
+                            visible: navLocalBtn.active
+                            width: 3; height: 16; radius: 1.5
+                            color: theme.accentFill
+                            anchors.left: parent.left; anchors.leftMargin: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 13; anchors.rightMargin: 10
+                            spacing: 8
+                            Text {
+                                Layout.fillWidth: true
+                                text: "本地组网"
+                                color: navLocalBtn.active ? theme.accent : theme.text
+                                font.pixelSize: theme.fontSizeSmall
+                                font.weight: navLocalBtn.active ? Font.DemiBold : Font.Normal
+                            }
+                            UiControls.EtBadge {
+                                labelText: String(controller.runningCount)
+                                badgeHeight: 18
+                                horizontalPad: 6
+                                bgColor: navLocalBtn.active ? theme.accentFill : theme.badgeNeutralBg
+                                textColor: navLocalBtn.active ? theme.accentText : theme.badgeNeutralText
+                            }
+                        }
+
+                        MouseArea {
+                            id: navLocalMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 controller.setAutoBypassMode(false)
                                 controller.setRemoteMode(false)
                             }
                         }
+                    }
 
-                        UiControls.EtButton {
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            Layout.fillHeight: true
-                            compact: true
-                            primaryStyle: controller.remoteMode && !controller.autoBypassMode
-                            subtleStyle: !controller.remoteMode || controller.autoBypassMode
-                            text: controller.remoteConnected ? "远程配置 ●" : "远程配置"
-                            onClicked: controller.setRemoteMode(true)
+                    // Nav 2: Remote Config Server
+                    Rectangle {
+                        id: navRemoteBtn
+                        readonly property bool active: controller.remoteMode && !controller.autoBypassMode
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 36
+                        radius: theme.rounded ? 11 : 0
+                        color: active ? theme.navActiveBg : (navRemoteMouse.containsMouse ? theme.hover : "transparent")
+                        Behavior on color { ColorAnimation { duration: 100 } }
+
+                        Rectangle {
+                            visible: navRemoteBtn.active
+                            width: 3; height: 16; radius: 1.5
+                            color: theme.accentFill
+                            anchors.left: parent.left; anchors.leftMargin: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 13; anchors.rightMargin: 10
+                            spacing: 8
+                            Text {
+                                Layout.fillWidth: true
+                                text: "远程配置"
+                                color: navRemoteBtn.active ? theme.accent : theme.text
+                                font.pixelSize: theme.fontSizeSmall
+                                font.weight: navRemoteBtn.active ? Font.DemiBold : Font.Normal
+                            }
+                            Rectangle {
+                                visible: controller.remoteConnected
+                                width: 7; height: 7; radius: 3.5
+                                color: "#10B981"
+                            }
+                        }
+
+                        MouseArea {
+                            id: navRemoteMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                controller.setAutoBypassMode(false)
+                                controller.setRemoteMode(true)
+                            }
                         }
                     }
-                }
 
-                // Smart LAN Auto-Bypass Button
-                UiControls.EtButton {
-                    Layout.fillWidth: true
-                    compact: true
-                    primaryStyle: controller.autoBypassMode
-                    text: {
-                        const st = controller.autoBypassState
-                        if (st === "standby") return "智能避让 · 自动待机"
-                        if (st === "active") return "智能避让 · 自动运行"
-                        if (st === "forced_on") return "智能避让 · 强制开启"
-                        if (st === "forced_off") return "智能避让 · 强制待机"
-                        if (st === "no_network") return "智能避让 · 等待网络"
-                        if (st === "probing") return "智能避让 · 探测中"
-                        return "智能避让 · 未启用"
+                    // Nav 3: Smart LAN Auto-Bypass
+                    Rectangle {
+                        id: navBypassBtn
+                        readonly property bool active: controller.autoBypassMode
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 36
+                        radius: theme.rounded ? 11 : 0
+                        color: active ? theme.navActiveBg : (navBypassMouse.containsMouse ? theme.hover : "transparent")
+                        Behavior on color { ColorAnimation { duration: 100 } }
+
+                        Rectangle {
+                            visible: navBypassBtn.active
+                            width: 3; height: 16; radius: 1.5
+                            color: theme.accentFill
+                            anchors.left: parent.left; anchors.leftMargin: 4
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 13; anchors.rightMargin: 8
+                            spacing: 6
+                            Text {
+                                Layout.fillWidth: true
+                                text: "智能避让"
+                                color: navBypassBtn.active ? theme.accent : theme.text
+                                font.pixelSize: theme.fontSizeSmall
+                                font.weight: navBypassBtn.active ? Font.DemiBold : Font.Normal
+                            }
+                            UiControls.EtBadge {
+                                labelText: root.autoBypassShortLabel()
+                                badgeHeight: 18
+                                horizontalPad: 6
+                                bgColor: controller.autoBypassStandby
+                                    ? theme.infoBg
+                                    : (controller.autoBypassState === "active" || controller.autoBypassState === "forced_on"
+                                        ? theme.successBg : theme.badgeNeutralBg)
+                                textColor: controller.autoBypassStandby
+                                    ? theme.infoText
+                                    : (controller.autoBypassState === "active" || controller.autoBypassState === "forced_on"
+                                        ? theme.successText : theme.badgeNeutralText)
+                            }
+                        }
+
+                        MouseArea {
+                            id: navBypassMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: controller.setAutoBypassMode(true)
+                        }
                     }
-                    onClicked: controller.setAutoBypassMode(true)
                 }
 
                 // Bottom Utility Actions
@@ -472,6 +609,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         compact: true
+                        subtleStyle: true
                         text: "导入 TOML"
                         enabled: !controller.busy
                         onClicked: controller.importTomlFile()
@@ -481,6 +619,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
                         compact: true
+                        subtleStyle: true
                         text: "关于"
                         onClicked: aboutDialog.open()
                     }
@@ -488,45 +627,145 @@ ApplicationWindow {
             }
         }
 
-        // Sidebar right border
+        // Sidebar right hairline
         Rectangle {
             Layout.preferredWidth: 1
             Layout.fillHeight: true
             color: theme.softBorder
         }
 
+        // =====================================================================
         // Right Main Content Area
+        // =====================================================================
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 0
 
-            // Top Warning Banners Container
+            // Top Header Bar (FlClash style)
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 60
+                color: theme.page
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 18
+                    anchors.rightMargin: 18
+                    spacing: 10
+
+                    ColumnLayout {
+                        spacing: 1
+                        Text {
+                            text: controller.autoBypassMode
+                                ? "智能内网避让"
+                                : (controller.remoteMode ? "远程配置服务器" : root.currentInstanceName)
+                            color: theme.text
+                            font.pixelSize: 18
+                            font.weight: Font.Bold
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            text: controller.autoBypassMode
+                                ? "物理网卡探测与自动待机引擎"
+                                : (controller.remoteMode
+                                    ? "云端 Config Server 实时同步托管"
+                                    : (root.currentProfile.networkName ? ("虚拟网络 · " + String(root.currentProfile.networkName)) : "EasyTier 异地组网"))
+                            color: theme.subtext
+                            font.pixelSize: theme.fontSizeCaption
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    // Local Mode Segmented Tab Bar
+                    UiControls.EtSegmentedBar {
+                        visible: !controller.remoteMode && !controller.autoBypassMode
+                        Layout.preferredWidth: 276
+                        Layout.leftMargin: 10
+                        compact: true
+                        currentValue: String(root.activeTab)
+                        options: [
+                            { value: "0", label: "仪表盘状态" },
+                            { value: "1", label: "配置向导" },
+                            { value: "2", label: "TOML 编辑" }
+                        ]
+                        onActivated: (val) => { root.activeTab = parseInt(val, 10) }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    UiControls.EtBadge {
+                        visible: !controller.remoteMode && !controller.autoBypassMode && Boolean(root.currentProfile.rawTomlMode)
+                        labelText: "原始 TOML"
+                        bgColor: theme.infoBg
+                        borderColor: theme.infoBorder
+                        textColor: theme.infoText
+                        hasBorder: true
+                        boldText: true
+                    }
+
+                    UiControls.EtButton {
+                        visible: !controller.remoteMode && !controller.autoBypassMode
+                        compact: true
+                        subtleStyle: true
+                        text: "复制副本"
+                        enabled: !controller.busy && controller.selectedInstanceId.length > 0
+                        onClicked: controller.duplicateNetwork(controller.selectedInstanceId)
+                    }
+
+                    UiControls.EtButton {
+                        visible: !controller.remoteMode && !controller.autoBypassMode
+                        compact: true
+                        dangerStyle: true
+                        text: "删除"
+                        enabled: !controller.busy && controller.selectedInstanceId.length > 0 && controller.totalCount > 1
+                        onClicked: {
+                            root.pendingDeleteId = controller.selectedInstanceId
+                            root.pendingDeleteName = root.currentInstanceName
+                            deleteConfirmPopup.open()
+                        }
+                    }
+
+                    UiControls.EtButton {
+                        compact: true
+                        tonalStyle: true
+                        pill: true
+                        text: controller.busy ? "同步中…" : "刷新"
+                        enabled: !controller.busy
+                        onClicked: controller.refreshNow()
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: theme.softBorder
+            }
+
+            // Top Warning / Info Banners Container
             ColumnLayout {
                 visible: !controller.ffiLoaded || !controller.isElevated || controller.legacyGuiRunning || controller.autoBypassStandby
                 Layout.fillWidth: true
                 Layout.leftMargin: 16
                 Layout.rightMargin: 16
-                Layout.topMargin: 12
+                Layout.topMargin: 10
                 spacing: 6
 
                 // FFI missing banner
-                Rectangle {
+                UiControls.EtCard {
                     visible: !controller.ffiLoaded
                     Layout.fillWidth: true
-                    implicitHeight: ffiWarnTxt.implicitHeight + 14
+                    implicitHeight: ffiWarnTxt.implicitHeight + 16
+                    customRadius: 11
                     color: theme.withAlpha(theme.danger, theme.dark ? 0.20 : 0.10)
-                    radius: theme.controlRadius
-                    border.width: 1
                     border.color: theme.withAlpha(theme.danger, 0.55)
 
                     Text {
                         id: ffiWarnTxt
-                        anchors.left: parent.left
-                        anchors.right: parent.right
+                        anchors.left: parent.left; anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
+                        anchors.leftMargin: 12; anchors.rightMargin: 12
                         text: "FFI 核心库未加载：" + (controller.ffiErrorText.length > 0
                             ? controller.ffiErrorText
                             : "缺少 easytier_ffi.dll，组网启停与校验功能已禁用。")
@@ -537,22 +776,19 @@ ApplicationWindow {
                 }
 
                 // Non-admin read-only hint banner
-                Rectangle {
+                UiControls.EtCard {
                     visible: !controller.isElevated
                     Layout.fillWidth: true
-                    implicitHeight: privWarnTxt.implicitHeight + 14
+                    implicitHeight: privWarnTxt.implicitHeight + 16
+                    customRadius: 11
                     color: theme.warningBg
-                    radius: theme.controlRadius
-                    border.width: 1
                     border.color: theme.warningBorder
 
                     Text {
                         id: privWarnTxt
-                        anchors.left: parent.left
-                        anchors.right: parent.right
+                        anchors.left: parent.left; anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
+                        anchors.leftMargin: 12; anchors.rightMargin: 12
                         text: "当前以标准权限运行：创建 Wintun 虚拟网卡需要管理员权限；非管理员下仅支持编辑配置、查看状态或启用无 TUN (no_tun) 模式。"
                         color: theme.warningText
                         font.pixelSize: theme.fontSizeSmall
@@ -561,22 +797,19 @@ ApplicationWindow {
                 }
 
                 // Legacy easytier-gui.exe conflict banner
-                Rectangle {
+                UiControls.EtCard {
                     visible: controller.legacyGuiRunning
                     Layout.fillWidth: true
-                    implicitHeight: legacyRow.implicitHeight + 14
+                    implicitHeight: legacyRow.implicitHeight + 16
+                    customRadius: 11
                     color: theme.warningBg
-                    radius: theme.controlRadius
-                    border.width: 1
                     border.color: theme.warningBorder
 
                     RowLayout {
                         id: legacyRow
-                        anchors.left: parent.left
-                        anchors.right: parent.right
+                        anchors.left: parent.left; anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 10
+                        anchors.leftMargin: 12; anchors.rightMargin: 10
                         spacing: 10
 
                         Text {
@@ -596,22 +829,19 @@ ApplicationWindow {
                 }
 
                 // Smart LAN Standby Info Banner
-                Rectangle {
+                UiControls.EtCard {
                     visible: controller.autoBypassStandby
                     Layout.fillWidth: true
-                    implicitHeight: standbyRow.implicitHeight + 14
+                    implicitHeight: standbyRow.implicitHeight + 16
+                    customRadius: 11
                     color: theme.infoBg
-                    radius: theme.controlRadius
-                    border.width: 1
                     border.color: theme.infoBorder
 
                     RowLayout {
                         id: standbyRow
-                        anchors.left: parent.left
-                        anchors.right: parent.right
+                        anchors.left: parent.left; anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 10
+                        anchors.leftMargin: 12; anchors.rightMargin: 10
                         spacing: 8
 
                         Text {
@@ -639,132 +869,6 @@ ApplicationWindow {
                 }
             }
 
-            // Local Mode Header & 3-Segment Tab Bar
-            ColumnLayout {
-                visible: !controller.remoteMode && !controller.autoBypassMode
-                Layout.fillWidth: true
-                Layout.leftMargin: 16
-                Layout.rightMargin: 16
-                Layout.topMargin: 12
-                Layout.bottomMargin: 8
-                spacing: 10
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.currentInstanceName
-                        color: theme.text
-                        font.pixelSize: theme.fontSizeTitle
-                        font.weight: Font.Bold
-                        elide: Text.ElideRight
-                    }
-
-                    UiControls.EtBadge {
-                        labelText: root.currentRunning ? "运行中" : "已停止"
-                        bgColor: root.currentRunning ? theme.successBg : theme.badgeNeutralBg
-                        borderColor: root.currentRunning ? theme.successBorder : theme.softBorder
-                        textColor: root.currentRunning ? theme.successText : theme.badgeNeutralText
-                        hasBorder: true
-                        boldText: true
-                    }
-
-                    UiControls.EtButton {
-                        compact: true
-                        text: "复制副本"
-                        enabled: !controller.busy && controller.selectedInstanceId.length > 0
-                        onClicked: controller.duplicateNetwork(controller.selectedInstanceId)
-                    }
-
-                    UiControls.EtButton {
-                        compact: true
-                        dangerStyle: true
-                        text: "删除"
-                        enabled: !controller.busy && controller.selectedInstanceId.length > 0 && controller.totalCount > 1
-                        onClicked: {
-                            root.pendingDeleteId = controller.selectedInstanceId
-                            root.pendingDeleteName = root.currentInstanceName
-                            deleteConfirmPopup.open()
-                        }
-                    }
-
-                    UiControls.EtButton {
-                        compact: true
-                        text: "刷新"
-                        enabled: !controller.busy
-                        onClicked: controller.refreshNow()
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-
-                    Rectangle {
-                        implicitWidth: tabBtnRow.implicitWidth + 6
-                        implicitHeight: 34
-                        color: theme.cardSurface
-                        radius: theme.controlRadius
-                        border.width: 1
-                        border.color: theme.softBorder
-
-                        RowLayout {
-                            id: tabBtnRow
-                            anchors.fill: parent
-                            anchors.margins: 3
-                            spacing: 3
-
-                            UiControls.EtButton {
-                                compact: true
-                                Layout.fillHeight: true
-                                primaryStyle: root.activeTab === 0
-                                subtleStyle: root.activeTab !== 0
-                                text: "运行状态"
-                                onClicked: root.activeTab = 0
-                            }
-
-                            UiControls.EtButton {
-                                compact: true
-                                Layout.fillHeight: true
-                                primaryStyle: root.activeTab === 1
-                                subtleStyle: root.activeTab !== 1
-                                text: "网络配置"
-                                onClicked: root.activeTab = 1
-                            }
-
-                            UiControls.EtButton {
-                                compact: true
-                                Layout.fillHeight: true
-                                primaryStyle: root.activeTab === 2
-                                subtleStyle: root.activeTab !== 2
-                                text: "TOML 源码"
-                                onClicked: root.activeTab = 2
-                            }
-                        }
-                    }
-
-                    Item { Layout.fillWidth: true }
-
-                    UiControls.EtBadge {
-                        visible: Boolean(root.currentProfile.rawTomlMode)
-                        labelText: "原始 TOML 模式"
-                        bgColor: theme.infoBg
-                        borderColor: theme.infoBorder
-                        textColor: theme.infoText
-                        hasBorder: true
-                        boldText: true
-                    }
-
-                    UiControls.EtBadge {
-                        visible: Boolean(root.currentProfile.networkName && String(root.currentProfile.networkName).length > 0)
-                        labelText: "网络: " + String(root.currentProfile.networkName || "")
-                        maxLabelWidth: 180
-                    }
-                }
-            }
-
             // Main Content Stack
             Item {
                 Layout.fillWidth: true
@@ -775,17 +879,20 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.leftMargin: 16
                     anchors.rightMargin: 16
-                    anchors.bottomMargin: 10
+                    anchors.topMargin: 12
+                    anchors.bottomMargin: 8
                     visible: !controller.remoteMode && !controller.autoBypassMode && root.activeTab === 0
                     onOpenVpnPortalRequested: (instId) => vpnPortalDialog.openForInstance(instId)
                     onOpenConfigRequested: root.activeTab = 1
+                    onOpenAutoBypassRequested: controller.setAutoBypassMode(true)
                 }
 
                 ConfigView {
                     anchors.fill: parent
                     anchors.leftMargin: 16
                     anchors.rightMargin: 16
-                    anchors.bottomMargin: 10
+                    anchors.topMargin: 12
+                    anchors.bottomMargin: 8
                     visible: !controller.remoteMode && !controller.autoBypassMode && root.activeTab === 1
                     onSwitchToTomlRequested: root.activeTab = 2
                 }
@@ -794,7 +901,8 @@ ApplicationWindow {
                     anchors.fill: parent
                     anchors.leftMargin: 16
                     anchors.rightMargin: 16
-                    anchors.bottomMargin: 10
+                    anchors.topMargin: 12
+                    anchors.bottomMargin: 8
                     visible: !controller.remoteMode && !controller.autoBypassMode && root.activeTab === 2
                     onSwitchToConfigRequested: root.activeTab = 1
                 }
@@ -828,8 +936,8 @@ ApplicationWindow {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 14
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
                     spacing: 10
 
                     Rectangle {
@@ -898,7 +1006,7 @@ ApplicationWindow {
         focus: true
         padding: 0
         anchors.centerIn: Overlay.overlay
-        width: Math.min(390, Overlay.overlay ? Overlay.overlay.width - 36 : 390)
+        width: Math.max(300, Math.min(400, Overlay.overlay ? Overlay.overlay.width - 36 : 400))
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         onOpened: controller.setDialogOpen(true)
@@ -908,10 +1016,8 @@ ApplicationWindow {
             color: theme.withAlpha("#000000", theme.dark ? 0.52 : 0.28)
         }
 
-        background: Rectangle {
+        background: UiControls.EtCard {
             color: theme.surface
-            radius: theme.cardRadius
-            border.width: 1
             border.color: theme.windowEdge
         }
 
@@ -920,7 +1026,7 @@ ApplicationWindow {
 
             Item {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 44
+                Layout.preferredHeight: 46
 
                 RowLayout {
                     anchors.fill: parent

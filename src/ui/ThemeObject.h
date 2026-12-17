@@ -16,6 +16,7 @@ class ThemeObject : public QObject {
     Q_PROPERTY(QString locale READ locale NOTIFY changed)
     Q_PROPERTY(double cardRadius READ cardRadius NOTIFY changed)
     Q_PROPERTY(double controlRadius READ controlRadius NOTIFY changed)
+    Q_PROPERTY(int fontSizeHero READ fontSizeHero NOTIFY changed)
     Q_PROPERTY(int fontSizeTitle READ fontSizeTitle NOTIFY changed)
     Q_PROPERTY(int fontSizeSection READ fontSizeSection NOTIFY changed)
     Q_PROPERTY(int fontSizeBody READ fontSizeBody NOTIFY changed)
@@ -45,6 +46,9 @@ class ThemeObject : public QObject {
     Q_PROPERTY(QColor sidebarBackground READ sidebarBackground NOTIFY changed)
     Q_PROPERTY(QColor cardSurface READ cardSurface NOTIFY changed)
     Q_PROPERTY(QColor softBorder READ softBorder NOTIFY changed)
+    Q_PROPERTY(QColor tonalContainer READ tonalContainer NOTIFY changed)
+    Q_PROPERTY(QColor tonalBlob READ tonalBlob NOTIFY changed)
+    Q_PROPERTY(QColor navActiveBg READ navActiveBg NOTIFY changed)
     Q_PROPERTY(QColor successBg READ successBg NOTIFY changed)
     Q_PROPERTY(QColor successBorder READ successBorder NOTIFY changed)
     Q_PROPERTY(QColor successText READ successText NOTIFY changed)
@@ -58,6 +62,8 @@ class ThemeObject : public QObject {
     Q_PROPERTY(QColor activeCardBorder READ activeCardBorder NOTIFY changed)
     Q_PROPERTY(QColor badgeNeutralBg READ badgeNeutralBg NOTIFY changed)
     Q_PROPERTY(QColor badgeNeutralText READ badgeNeutralText NOTIFY changed)
+    Q_PROPERTY(QColor chartUpload READ chartUpload NOTIFY changed)
+    Q_PROPERTY(QColor chartDownload READ chartDownload NOTIFY changed)
 
 public:
     explicit ThemeObject(QObject* parent = nullptr);
@@ -71,6 +77,7 @@ public:
     QString locale() const { return m_data.locale; }
     double cardRadius() const { return m_data.cardRadius; }
     double controlRadius() const { return m_data.controlRadius; }
+    int fontSizeHero() const { return 22; }
     int fontSizeTitle() const { return 16; }
     int fontSizeSection() const { return 14; }
     int fontSizeBody() const { return 13; }
@@ -100,6 +107,9 @@ public:
     QColor sidebarBackground() const;
     QColor cardSurface() const;
     QColor softBorder() const;
+    QColor tonalContainer() const;
+    QColor tonalBlob() const;
+    QColor navActiveBg() const;
     QColor successBg() const;
     QColor successBorder() const;
     QColor successText() const;
@@ -113,6 +123,8 @@ public:
     QColor activeCardBorder() const;
     QColor badgeNeutralBg() const;
     QColor badgeNeutralText() const;
+    QColor chartUpload() const;
+    QColor chartDownload() const;
 
     Q_INVOKABLE QColor withAlpha(const QColor& color, qreal alpha) const;
 

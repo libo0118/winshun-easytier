@@ -66,12 +66,9 @@ Item {
                 spacing: 12
 
                 // Top Status Card
-                Rectangle {
+                UiControls.EtCard {
                     Layout.fillWidth: true
-                    implicitHeight: remoteHeaderRow.implicitHeight + 24
-                    color: theme.surface
-                    radius: theme.cardRadius
-                    border.width: 1
+                    implicitHeight: remoteHeaderRow.implicitHeight + 28
                     border.color: controller.remoteConnected ? theme.successBorder : theme.softBorder
 
                     RowLayout {
@@ -133,13 +130,9 @@ Item {
                 }
 
                 // Remote Config Form Card
-                Rectangle {
+                UiControls.EtCard {
                     Layout.fillWidth: true
-                    implicitHeight: remoteFormCol.implicitHeight + 24
-                    color: theme.surface
-                    radius: theme.cardRadius
-                    border.width: 1
-                    border.color: theme.softBorder
+                    implicitHeight: remoteFormCol.implicitHeight + 28
 
                     ColumnLayout {
                         id: remoteFormCol
@@ -281,13 +274,10 @@ Item {
                 }
 
                 // Relationship Explanation Card
-                Rectangle {
+                UiControls.EtCard {
                     Layout.fillWidth: true
-                    implicitHeight: noteCol.implicitHeight + 24
-                    color: theme.cardSurface
-                    radius: theme.cardRadius
-                    border.width: 1
-                    border.color: theme.softBorder
+                    implicitHeight: noteCol.implicitHeight + 28
+                    tonal: true
 
                     ColumnLayout {
                         id: noteCol

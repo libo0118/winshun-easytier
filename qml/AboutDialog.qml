@@ -8,7 +8,7 @@ Popup {
     focus: true
     padding: 0
     anchors.centerIn: Overlay.overlay
-    width: Math.min(480, Overlay.overlay ? Overlay.overlay.width - 36 : 480)
+    width: Math.max(320, Math.min(480, Overlay.overlay ? Overlay.overlay.width - 36 : 480))
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     onOpened: controller.setDialogOpen(true)
@@ -18,10 +18,8 @@ Popup {
         color: theme.withAlpha("#000000", theme.dark ? 0.52 : 0.28)
     }
 
-    background: Rectangle {
+    background: UiControls.EtCard {
         color: theme.surface
-        radius: theme.cardRadius
-        border.width: 1
         border.color: theme.windowEdge
     }
 
@@ -111,13 +109,11 @@ Popup {
             }
 
             // Runtime & Driver Status Card
-            Rectangle {
+            UiControls.EtCard {
                 Layout.fillWidth: true
                 implicitHeight: statusGridCol.implicitHeight + 20
+                customRadius: 11
                 color: theme.cardSurface
-                radius: Math.min(theme.cardRadius, 8)
-                border.width: 1
-                border.color: theme.softBorder
 
                 ColumnLayout {
                     id: statusGridCol
@@ -181,13 +177,11 @@ Popup {
             }
 
             // Auto-start Saved Networks Setting Card
-            Rectangle {
+            UiControls.EtCard {
                 Layout.fillWidth: true
                 implicitHeight: autoCol.implicitHeight + 20
+                customRadius: 11
                 color: theme.cardSurface
-                radius: Math.min(theme.cardRadius, 8)
-                border.width: 1
-                border.color: theme.softBorder
 
                 ColumnLayout {
                     id: autoCol
@@ -220,13 +214,11 @@ Popup {
             }
 
             // Data Directory Card
-            Rectangle {
+            UiControls.EtCard {
                 Layout.fillWidth: true
                 implicitHeight: dirCol.implicitHeight + 20
+                customRadius: 11
                 color: theme.cardSurface
-                radius: Math.min(theme.cardRadius, 8)
-                border.width: 1
-                border.color: theme.softBorder
 
                 ColumnLayout {
                     id: dirCol

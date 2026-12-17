@@ -110,7 +110,7 @@ Item {
         if (controller.saveNetworkProfile(payload, restartIfRunning)) {
             dirty = false
             rawModeEnabled = Boolean(payload.rawTomlMode)
-            validationOk = true
+            validOk = true
             validationText = restartIfRunning ? "TOML 已保存并应用" : "TOML 已保存"
         }
     }
@@ -150,13 +150,9 @@ Item {
         spacing: 10
 
         // Top Control Bar Card
-        Rectangle {
+        UiControls.EtCard {
             Layout.fillWidth: true
-            implicitHeight: tomlToolCol.implicitHeight + 20
-            color: theme.surface
-            radius: theme.cardRadius
-            border.width: 1
-            border.color: theme.softBorder
+            implicitHeight: tomlToolCol.implicitHeight + 24
 
             ColumnLayout {
                 id: tomlToolCol
@@ -254,12 +250,11 @@ Item {
         }
 
         // Monospace Multiline TOML Editor
-        Rectangle {
+        UiControls.EtCard {
             Layout.fillWidth: true
             Layout.fillHeight: true
             color: theme.control
-            radius: theme.cardRadius
-            border.width: 1
+            border.width: tomlArea.activeFocus ? 1.5 : 1
             border.color: tomlArea.activeFocus ? theme.inputFocused : theme.controlBorder
 
             ScrollView {
@@ -295,13 +290,9 @@ Item {
         }
 
         // Bottom Save Bar
-        Rectangle {
+        UiControls.EtCard {
             Layout.fillWidth: true
-            implicitHeight: tomlBottomRow.implicitHeight + 16
-            color: theme.surface
-            radius: theme.cardRadius
-            border.width: 1
-            border.color: theme.softBorder
+            implicitHeight: tomlBottomRow.implicitHeight + 20
 
             RowLayout {
                 id: tomlBottomRow

@@ -78,13 +78,10 @@ Item {
                 anchors.rightMargin: 8
                 spacing: 12
 
-                // Status Card
-                Rectangle {
+                // 1. Status & Manual Override Bento Card
+                UiControls.EtCard {
                     Layout.fillWidth: true
-                    implicitHeight: statusCardCol.implicitHeight + 24
-                    color: theme.surface
-                    radius: theme.cardRadius
-                    border.width: 1
+                    implicitHeight: statusCardCol.implicitHeight + 28
                     border.color: controller.autoBypassStandby ? theme.infoBorder
                         : (controller.autoBypassState === "active" || controller.autoBypassState === "forced_on"
                             ? theme.successBorder : theme.softBorder)
@@ -95,21 +92,11 @@ Item {
                         anchors.right: parent.right
                         anchors.top: parent.top
                         anchors.margins: 14
-                        spacing: 10
+                        spacing: 12
 
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 10
-
-                            Rectangle {
-                                Layout.preferredWidth: 10
-                                Layout.preferredHeight: 10
-                                Layout.alignment: Qt.AlignVCenter
-                                radius: theme.rounded ? 5 : 0
-                                color: controller.autoBypassStandby ? theme.accent
-                                    : ((controller.autoBypassState === "active" || controller.autoBypassState === "forced_on")
-                                        ? "#10B981" : theme.faint)
-                            }
 
                             ColumnLayout {
                                 Layout.fillWidth: true
@@ -119,7 +106,7 @@ Item {
                                     Layout.fillWidth: true
                                     text: "局域网智能避让（按需自动启停）"
                                     color: theme.text
-                                    font.pixelSize: theme.fontSizeTitle
+                                    font.pixelSize: theme.fontSizeSection
                                     font.weight: Font.Bold
                                     elide: Text.ElideRight
                                 }
@@ -135,6 +122,10 @@ Item {
 
                             UiControls.EtBadge {
                                 labelText: bypassRoot.stateLabelText()
+                                dotColor: controller.autoBypassStandby
+                                    ? theme.accent
+                                    : ((controller.autoBypassState === "active" || controller.autoBypassState === "forced_on")
+                                        ? "#10B981" : theme.faint)
                                 bgColor: controller.autoBypassStandby ? theme.infoBg
                                     : ((controller.autoBypassState === "active" || controller.autoBypassState === "forced_on")
                                         ? theme.successBg : theme.badgeNeutralBg)
@@ -151,39 +142,27 @@ Item {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 6
+                            spacing: 10
 
-                            UiControls.EtButton {
+                            UiControls.EtSegmentedBar {
+                                Layout.preferredWidth: 340
                                 compact: true
-                                primaryStyle: controller.autoBypassOverride === "auto"
-                                subtleStyle: controller.autoBypassOverride !== "auto"
-                                text: "自动模式"
                                 enabled: !controller.busy
-                                onClicked: controller.setAutoBypassOverride("auto")
-                            }
-
-                            UiControls.EtButton {
-                                compact: true
-                                primaryStyle: controller.autoBypassOverride === "force_on"
-                                subtleStyle: controller.autoBypassOverride !== "force_on"
-                                text: "临时强制开启"
-                                enabled: !controller.busy
-                                onClicked: controller.setAutoBypassOverride("force_on")
-                            }
-
-                            UiControls.EtButton {
-                                compact: true
-                                primaryStyle: controller.autoBypassOverride === "force_off"
-                                subtleStyle: controller.autoBypassOverride !== "force_off"
-                                text: "临时强制待机"
-                                enabled: !controller.busy
-                                onClicked: controller.setAutoBypassOverride("force_off")
+                                currentValue: controller.autoBypassOverride || "auto"
+                                options: [
+                                    { value: "auto", label: "自动模式" },
+                                    { value: "force_on", label: "临时强制开启" },
+                                    { value: "force_off", label: "临时强制待机" }
+                                ]
+                                onActivated: (val) => controller.setAutoBypassOverride(val)
                             }
 
                             Item { Layout.fillWidth: true }
 
                             UiControls.EtButton {
+                                tonalStyle: true
                                 compact: true
+                                pill: true
                                 text: controller.autoBypassProbing ? "探测中…" : "立即探测"
                                 enabled: !controller.busy && !controller.autoBypassProbing
                                 onClicked: controller.triggerAutoBypassCheckNow(true)
@@ -192,14 +171,10 @@ Item {
                     }
                 }
 
-                // Configuration Card
-                Rectangle {
+                // 2. Configuration Bento Card
+                UiControls.EtCard {
                     Layout.fillWidth: true
-                    implicitHeight: formCol.implicitHeight + 24
-                    color: theme.surface
-                    radius: theme.cardRadius
-                    border.width: 1
-                    border.color: theme.softBorder
+                    implicitHeight: formCol.implicitHeight + 28
 
                     ColumnLayout {
                         id: formCol
@@ -211,13 +186,10 @@ Item {
 
                         UiControls.EtSwitch {
                             id: enableBypassSw
+                            boldLabel: true
                             text: "启用局域网智能避让（在公司/家里由上游网关接管时自动待机，切到车间/外网自动连接）"
-                            checked: bypassRoot.enabledVal
-                            onToggled: {
-                                const v = enableBypassSw.checked
-                                enableBypassSw.checked = Qt.binding(function() { return bypassRoot.enabledVal })
-                                bypassRoot.enabledVal = v
-                            }
+                            onToggled: bypassRoot.enabledVal = checked
+                            Binding { target: enableBypassSw; property: "checked"; value: bypassRoot.enabledVal }
                         }
 
                         ColumnLayout {
@@ -250,12 +222,8 @@ Item {
                         UiControls.EtSwitch {
                             id: probeAllSw
                             text: "需全部锚点均可达才进入待机（关闭则任意 1 个锚点可达即待机）"
-                            checked: bypassRoot.probeAllVal
-                            onToggled: {
-                                const v = probeAllSw.checked
-                                probeAllSw.checked = Qt.binding(function() { return bypassRoot.probeAllVal })
-                                bypassRoot.probeAllVal = v
-                            }
+                            onToggled: bypassRoot.probeAllVal = checked
+                            Binding { target: probeAllSw; property: "checked"; value: bypassRoot.probeAllVal }
                         }
 
                         GridLayout {
@@ -348,14 +316,10 @@ Item {
                     }
                 }
 
-                // Live Detected Physical Network & Probe Results Card
-                Rectangle {
+                // 3. Live Detected Physical Network & Probe Results Card
+                UiControls.EtCard {
                     Layout.fillWidth: true
-                    implicitHeight: envCol.implicitHeight + 24
-                    color: theme.cardSurface
-                    radius: theme.cardRadius
-                    border.width: 1
-                    border.color: theme.softBorder
+                    implicitHeight: envCol.implicitHeight + 28
 
                     ColumnLayout {
                         id: envCol
@@ -372,8 +336,8 @@ Item {
                                 Layout.fillWidth: true
                                 text: "当前物理网卡与锚点探测结果"
                                 color: theme.text
-                                font.pixelSize: theme.fontSizeBody
-                                font.weight: Font.DemiBold
+                                font.pixelSize: theme.fontSizeSection
+                                font.weight: Font.Bold
                             }
 
                             Text {
@@ -389,10 +353,11 @@ Item {
                             model: (controller.detectedNetworkInfo && controller.detectedNetworkInfo.interfaces)
                                 ? controller.detectedNetworkInfo.interfaces : []
                             delegate: Rectangle {
+                                required property var modelData
                                 Layout.fillWidth: true
-                                implicitHeight: ifaceRow.implicitHeight + 12
-                                color: theme.surface
-                                radius: theme.controlRadius
+                                implicitHeight: ifaceRow.implicitHeight + 14
+                                color: theme.cardSurface
+                                radius: theme.rounded ? 10 : 0
                                 border.width: 1
                                 border.color: theme.softBorder
 
@@ -410,8 +375,8 @@ Item {
 
                                         Text {
                                             Layout.fillWidth: true
-                                            text: modelData.friendlyName
-                                                + (modelData.ssid && modelData.ssid.length > 0 ? (" · Wi-Fi: " + modelData.ssid) : "")
+                                            text: String(modelData.friendlyName || "")
+                                                + (modelData.ssid && String(modelData.ssid).length > 0 ? (" · Wi-Fi: " + String(modelData.ssid)) : "")
                                             color: theme.text
                                             font.pixelSize: theme.fontSizeSmall
                                             font.weight: Font.DemiBold
@@ -420,20 +385,29 @@ Item {
 
                                         Text {
                                             Layout.fillWidth: true
-                                            text: "本机 " + modelData.localIpv4
-                                                + " · 网关 " + modelData.gatewayIpv4
-                                                + (modelData.gatewayMac && modelData.gatewayMac.length > 0 ? (" (" + modelData.gatewayMac + ")") : "")
+                                            text: "本机 " + String(modelData.localIpv4 || "-")
+                                                + " · 网关 " + String(modelData.gatewayIpv4 || "-")
+                                                + (modelData.gatewayMac && String(modelData.gatewayMac).length > 0 ? (" (" + String(modelData.gatewayMac) + ")") : "")
                                             color: theme.subtext
                                             font.pixelSize: theme.fontSizeCaption
+                                            font.family: "Consolas"
                                             elide: Text.ElideRight
                                         }
                                     }
 
                                     UiControls.EtButton {
-                                        visible: Boolean(modelData.gatewayMac && modelData.gatewayMac.length > 0)
+                                        visible: Boolean(modelData.gatewayMac && String(modelData.gatewayMac).length > 0)
                                         compact: true
-                                        text: "+ 信任此网关"
-                                        onClicked: controller.addTrustedGatewayMac(modelData.gatewayMac)
+                                        tonalStyle: true
+                                        text: "+ 信任网关"
+                                        onClicked: controller.addTrustedGatewayMac(String(modelData.gatewayMac))
+                                    }
+
+                                    UiControls.EtButton {
+                                        visible: Boolean(modelData.ssid && String(modelData.ssid).length > 0)
+                                        compact: true
+                                        text: "+ 信任 Wi-Fi"
+                                        onClicked: controller.addTrustedSsid(String(modelData.ssid))
                                     }
                                 }
                             }
@@ -449,13 +423,15 @@ Item {
                                 model: (controller.detectedNetworkInfo && controller.detectedNetworkInfo.probeResults)
                                     ? controller.detectedNetworkInfo.probeResults : []
                                 delegate: UiControls.EtBadge {
-                                    labelText: modelData.target + (modelData.reachable
+                                    required property var modelData
+                                    labelText: String(modelData.target || "") + (modelData.reachable
                                         ? (" ✓ " + modelData.latencyMs + "ms")
                                         : " ✕ 不可达")
                                     bgColor: modelData.reachable ? theme.successBg : theme.badgeNeutralBg
                                     borderColor: modelData.reachable ? theme.successBorder : theme.softBorder
                                     textColor: modelData.reachable ? theme.successText : theme.badgeNeutralText
                                     hasBorder: true
+                                    boldText: Boolean(modelData.reachable)
                                 }
                             }
                         }
