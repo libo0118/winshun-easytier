@@ -12,6 +12,8 @@ Popup {
     height: Math.max(280, Math.min(540, Overlay.overlay ? Overlay.overlay.height - 36 : 540))
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
+    Component.onDestruction: controller.setDialogOpen(false)
+
     property string targetInstanceId: ""
     property bool loading: false
     property var portalData: ({})
@@ -68,39 +70,49 @@ Popup {
     }
 
     Overlay.modal: Rectangle {
-        color: theme.withAlpha("#000000", theme.dark ? 0.52 : 0.28)
+        color: theme.withAlpha("#000000", theme.dark ? 0.56 : 0.30)
     }
 
-    background: UiControls.EtCard {
+    background: Rectangle {
+        radius: theme.rounded ? 20 : 0
         color: theme.surface
-        border.color: theme.windowEdge
+        border.width: 1
+        border.color: theme.hairline
     }
 
     contentItem: ColumnLayout {
         spacing: 0
 
-        // Title Bar
+        // Header Bar
         Item {
             Layout.fillWidth: true
-            Layout.preferredHeight: 46
+            Layout.preferredHeight: 54
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 18
-                anchors.rightMargin: 12
-                spacing: 8
+                anchors.leftMargin: 20
+                anchors.rightMargin: 14
+                spacing: 10
+
+                EtIcon {
+                    name: "vpn"
+                    size: 18
+                    color: theme.accent
+                }
 
                 Text {
                     Layout.fillWidth: true
-                    text: "WireGuard VPN Portal 信息"
+                    text: "WireGuard VPN Portal"
                     color: theme.text
                     font.pixelSize: theme.fontSizeSection
-                    font.weight: Font.DemiBold
+                    font.weight: Font.Bold
+                    elide: Text.ElideRight
                 }
 
-                UiControls.EtButton {
+                UiControls.EtIconButton {
+                    iconName: "refresh"
+                    tooltipText: "刷新"
                     compact: true
-                    text: "刷新"
                     enabled: !vpnDialog.loading && vpnDialog.targetInstanceId.length > 0
                     onClicked: vpnDialog.refreshInfo()
                 }
@@ -115,15 +127,15 @@ Popup {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: theme.softBorder
+                color: theme.hairline
             }
         }
 
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.margins: 16
-            spacing: 10
+            Layout.margins: 18
+            spacing: 12
 
             ScrollView {
                 id: vpnScroll
@@ -142,22 +154,20 @@ Popup {
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
-                        anchors.rightMargin: 8
-                        spacing: 10
+                        anchors.rightMargin: 6
+                        spacing: 12
 
                         // Loading state
-                        Rectangle {
+                        UiControls.EtCard {
                             visible: vpnDialog.loading
                             Layout.fillWidth: true
+                            blockTone: true
+                            customRadius: 16
                             implicitHeight: 72
-                            color: theme.cardSurface
-                            radius: theme.controlRadius
-                            border.width: 1
-                            border.color: theme.softBorder
 
                             Text {
                                 anchors.centerIn: parent
-                                text: "正在查询 VPN Portal 运行态信息..."
+                                text: "正在查询 VPN Portal 状态…"
                                 color: theme.subtext
                                 font.pixelSize: theme.fontSizeSmall
                             }
@@ -167,23 +177,34 @@ Popup {
                         Rectangle {
                             visible: !vpnDialog.loading && !vpnDialog.isAvailable
                             Layout.fillWidth: true
-                            implicitHeight: vpnErrTxt.implicitHeight + 28
+                            implicitHeight: vpnErrRow.implicitHeight + 24
                             color: theme.warningBg
-                            radius: theme.controlRadius
-                            border.width: 1
-                            border.color: theme.warningBorder
+                            radius: theme.rounded ? 16 : 0
 
-                            Text {
-                                id: vpnErrTxt
-                                anchors.left: parent.left; anchors.right: parent.right
+                            RowLayout {
+                                id: vpnErrRow
+                                anchors.left: parent.left
+                                anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                anchors.leftMargin: 12; anchors.rightMargin: 12
-                                text: (vpnDialog.portalData && vpnDialog.portalData.errorMsg && String(vpnDialog.portalData.errorMsg).length > 0)
-                                    ? String(vpnDialog.portalData.errorMsg)
-                                    : "当前实例未启用 VPN Portal 服务或尚未就绪。请在「网络配置 → 高级配置」中启用 WireGuard VPN Portal 后保存并重启。"
-                                color: theme.warningText
-                                font.pixelSize: theme.fontSizeSmall
-                                wrapMode: Text.WordWrap
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 14
+                                spacing: 10
+
+                                EtIcon {
+                                    name: "warning"
+                                    size: 18
+                                    color: theme.warningText
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: (vpnDialog.portalData && vpnDialog.portalData.errorMsg && String(vpnDialog.portalData.errorMsg).length > 0)
+                                        ? String(vpnDialog.portalData.errorMsg)
+                                        : "当前实例未启用 VPN Portal 或尚未就绪，请在「配置 → 高级组网参数与 Flags」中开启后保存并应用。"
+                                    color: theme.warningText
+                                    font.pixelSize: theme.fontSizeSmall
+                                    wrapMode: Text.WordWrap
+                                }
                             }
                         }
 
@@ -191,26 +212,31 @@ Popup {
                         ColumnLayout {
                             visible: !vpnDialog.loading && vpnDialog.isAvailable
                             Layout.fillWidth: true
-                            spacing: 10
+                            spacing: 12
 
                             // vpnType & listener tiles
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 10
 
-                                Rectangle {
-                                    Layout.fillWidth: true; Layout.preferredWidth: 1
-                                    implicitHeight: 54
-                                    color: theme.cardSurface
-                                    radius: theme.controlRadius
-                                    border.width: 1
-                                    border.color: theme.softBorder
+                                UiControls.EtCard {
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 1
+                                    blockTone: true
+                                    customRadius: 14
+                                    implicitHeight: 58
 
                                     ColumnLayout {
                                         anchors.fill: parent
-                                        anchors.margins: 8
+                                        anchors.margins: 10
                                         spacing: 2
-                                        Text { text: "VPN 类型"; color: theme.subtext; font.pixelSize: theme.fontSizeCaption }
+
+                                        Text {
+                                            text: "VPN 类型"
+                                            color: theme.subtext
+                                            font.pixelSize: theme.fontSizeCaption
+                                        }
+
                                         Text {
                                             Layout.fillWidth: true
                                             text: (vpnDialog.portalData && vpnDialog.portalData.vpnType)
@@ -218,29 +244,34 @@ Popup {
                                                 : "WireGuard"
                                             color: theme.text
                                             font.pixelSize: theme.fontSizeBody
-                                            font.weight: Font.DemiBold
+                                            font.weight: Font.Bold
                                             elide: Text.ElideRight
                                         }
                                     }
                                 }
 
-                                Rectangle {
-                                    Layout.fillWidth: true; Layout.preferredWidth: 2
-                                    implicitHeight: 54
-                                    color: theme.cardSurface
-                                    radius: theme.controlRadius
-                                    border.width: 1
-                                    border.color: theme.softBorder
+                                UiControls.EtCard {
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 2
+                                    blockTone: true
+                                    customRadius: 14
+                                    implicitHeight: 58
 
                                     RowLayout {
                                         anchors.fill: parent
-                                        anchors.margins: 8
+                                        anchors.margins: 10
                                         spacing: 8
 
                                         ColumnLayout {
                                             Layout.fillWidth: true
                                             spacing: 2
-                                            Text { text: "服务端监听地址 (listener)"; color: theme.subtext; font.pixelSize: theme.fontSizeCaption }
+
+                                            Text {
+                                                text: "服务端监听地址"
+                                                color: theme.subtext
+                                                font.pixelSize: theme.fontSizeCaption
+                                            }
+
                                             Text {
                                                 Layout.fillWidth: true
                                                 text: (vpnDialog.portalData && vpnDialog.portalData.listener)
@@ -248,47 +279,48 @@ Popup {
                                                     : "-"
                                                 color: theme.accent
                                                 font.pixelSize: theme.fontSizeSmall
-                                                font.weight: Font.DemiBold
+                                                font.weight: Font.Bold
                                                 font.family: "Consolas"
                                                 elide: Text.ElideRight
                                             }
                                         }
 
-                                        UiControls.EtButton {
+                                        UiControls.EtIconButton {
                                             visible: Boolean(vpnDialog.portalData && vpnDialog.portalData.listener && String(vpnDialog.portalData.listener).length > 0)
+                                            iconName: "copy"
+                                            tooltipText: "复制监听地址"
                                             compact: true
-                                            text: "复制"
                                             onClicked: controller.copyText(String(vpnDialog.portalData.listener))
                                         }
                                     }
                                 }
                             }
 
-                            // Clients list
+                            // Clients list header
                             Text {
                                 text: "客户端列表 (" + (vpnDialog.richClients.length > 0 ? vpnDialog.richClients.length : vpnDialog.legacyClients.length) + ")"
-                                color: theme.text
+                                color: theme.subtext
                                 font.pixelSize: theme.fontSizeSmall
-                                font.weight: Font.DemiBold
+                                font.weight: Font.Bold
                             }
 
                             ColumnLayout {
                                 visible: vpnDialog.richClients.length > 0
                                 Layout.fillWidth: true
-                                spacing: 4
+                                spacing: 6
 
                                 Repeater {
                                     model: vpnDialog.richClients
-                                    delegate: Rectangle {
+                                    delegate: UiControls.EtCard {
                                         required property var modelData
                                         required property int index
                                         readonly property bool isChosen: vpnDialog.selectedClientIdx === index
+
                                         Layout.fillWidth: true
-                                        implicitHeight: clientRow.implicitHeight + 12
-                                        color: isChosen ? theme.activeCardBg : theme.cardSurface
-                                        radius: theme.controlRadius
-                                        border.width: isChosen ? 1.5 : 1
-                                        border.color: isChosen ? theme.activeCardBorder : theme.softBorder
+                                        blockTone: !isChosen
+                                        selected: isChosen
+                                        customRadius: 14
+                                        implicitHeight: clientRow.implicitHeight + 16
 
                                         MouseArea {
                                             anchors.fill: parent
@@ -298,23 +330,26 @@ Popup {
 
                                         RowLayout {
                                             id: clientRow
-                                            anchors.left: parent.left; anchors.right: parent.right
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
                                             anchors.top: parent.top
-                                            anchors.margins: 6
+                                            anchors.margins: 8
                                             spacing: 8
 
                                             ColumnLayout {
                                                 Layout.fillWidth: true
                                                 spacing: 2
+
                                                 Text {
                                                     Layout.fillWidth: true
                                                     text: (modelData.name ? String(modelData.name) : ("Client " + (index + 1)))
-                                                        + (modelData.virtualIp ? ("  (" + String(modelData.virtualIp) + ")") : "")
+                                                        + (modelData.virtualIp ? ("  " + String(modelData.virtualIp)) : "")
                                                     color: theme.text
                                                     font.pixelSize: theme.fontSizeSmall
-                                                    font.weight: Font.DemiBold
+                                                    font.weight: Font.Bold
                                                     elide: Text.ElideRight
                                                 }
+
                                                 Text {
                                                     visible: Boolean((modelData.endpoint && String(modelData.endpoint).length > 0)
                                                         || (modelData.error && String(modelData.error).length > 0))
@@ -322,7 +357,7 @@ Popup {
                                                     text: (modelData.error && String(modelData.error).length > 0)
                                                         ? ("错误: " + String(modelData.error))
                                                         : ("对端: " + String(modelData.endpoint || ""))
-                                                    color: (modelData.error && String(modelData.error).length > 0) ? theme.danger : theme.faint
+                                                    color: (modelData.error && String(modelData.error).length > 0) ? theme.danger : theme.subtext
                                                     font.pixelSize: theme.fontSizeCaption
                                                     elide: Text.ElideRight
                                                 }
@@ -330,11 +365,9 @@ Popup {
 
                                             UiControls.EtBadge {
                                                 visible: Boolean(modelData.state && String(modelData.state).length > 0)
-                                                labelText: String(modelData.state || "")
-                                                bgColor: theme.infoBg
-                                                borderColor: theme.infoBorder
-                                                textColor: theme.infoText
-                                                hasBorder: true
+                                                text: String(modelData.state || "")
+                                                tone: "accent"
+                                                compact: true
                                             }
                                         }
                                     }
@@ -350,24 +383,19 @@ Popup {
                                     model: vpnDialog.legacyClients
                                     delegate: UiControls.EtBadge {
                                         required property var modelData
-                                        labelText: String(modelData)
-                                        maxLabelWidth: 260
-                                        bgColor: theme.infoBg
-                                        borderColor: theme.infoBorder
-                                        textColor: theme.infoText
-                                        hasBorder: true
+                                        text: String(modelData)
+                                        tone: "accent"
+                                        compact: true
                                     }
                                 }
                             }
 
-                            Rectangle {
+                            UiControls.EtCard {
                                 visible: vpnDialog.richClients.length === 0 && vpnDialog.legacyClients.length === 0
                                 Layout.fillWidth: true
-                                implicitHeight: 36
-                                color: theme.cardSurface
-                                radius: theme.controlRadius
-                                border.width: 1
-                                border.color: theme.softBorder
+                                blockTone: true
+                                customRadius: 14
+                                implicitHeight: 42
 
                                 Text {
                                     anchors.centerIn: parent
@@ -380,21 +408,22 @@ Popup {
                             // WireGuard clientConfig block
                             RowLayout {
                                 Layout.fillWidth: true
-                                Layout.topMargin: 4
+                                Layout.topMargin: 2
                                 spacing: 8
 
                                 Text {
                                     Layout.fillWidth: true
-                                    text: "WireGuard 客户端配置 (clientConfig)"
-                                    color: theme.text
+                                    text: "WireGuard 客户端配置"
+                                    color: theme.subtext
                                     font.pixelSize: theme.fontSizeSmall
-                                    font.weight: Font.DemiBold
+                                    font.weight: Font.Bold
                                 }
 
                                 UiControls.EtButton {
                                     compact: true
                                     primaryStyle: true
-                                    text: "一键复制配置"
+                                    pill: true
+                                    text: "复制配置"
                                     enabled: vpnDialog.activeClientConfig.length > 0
                                     onClicked: controller.copyText(vpnDialog.activeClientConfig)
                                 }
@@ -402,18 +431,16 @@ Popup {
 
                             Rectangle {
                                 Layout.fillWidth: true
-                                implicitHeight: Math.max(120, wgConfigEdit.implicitHeight + 20)
-                                color: theme.page
-                                radius: theme.controlRadius
-                                border.width: 1
-                                border.color: theme.softBorder
+                                implicitHeight: Math.max(120, wgConfigEdit.implicitHeight + 22)
+                                color: theme.cardSurface
+                                radius: theme.rounded ? 14 : 0
 
                                 TextEdit {
                                     id: wgConfigEdit
                                     anchors.left: parent.left
                                     anchors.right: parent.right
                                     anchors.top: parent.top
-                                    anchors.margins: 10
+                                    anchors.margins: 12
                                     readOnly: true
                                     selectByMouse: true
                                     wrapMode: TextEdit.WrapAnywhere
@@ -436,16 +463,11 @@ Popup {
                 Layout.fillWidth: true
                 spacing: 8
 
-                Text {
-                    Layout.fillWidth: true
-                    text: "可将上方配置直接导入手机或电脑端 WireGuard 客户端接入本虚拟网。"
-                    color: theme.faint
-                    font.pixelSize: theme.fontSizeCaption
-                    elide: Text.ElideRight
-                }
+                Item { Layout.fillWidth: true }
 
                 UiControls.EtButton {
                     text: "关闭"
+                    pill: true
                     onClicked: vpnDialog.close()
                 }
             }

@@ -1,6 +1,8 @@
 #include "core/EasyTierModels.h"
 #include "core/LanDetector.h"
+#include "core/ThemeData.h"
 #include "ffi/EasyTierFfiBridge.h"
+#include "ui/ThemeObject.h"
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -539,6 +541,45 @@ void testOptionalLiveFfiParseConfig()
     ET_ASSERT(!invalidErr.isEmpty());
 }
 
+void testThemeObjectV040Palette()
+{
+    et::ThemeObject theme;
+
+    // Dark theme: FlClash 4-level neutral surfaces + EasyTier emerald teal (#2DD4BF)
+    theme.update(et::ThemeData::fromAppearance(QStringLiteral("zh"), QStringLiteral("dark"), QJsonObject{}));
+    ET_ASSERT(theme.dark());
+    ET_ASSERT(theme.page() == QColor(QStringLiteral("#FF111317")));
+    ET_ASSERT(theme.sidebarBackground() == QColor(QStringLiteral("#FF16181D")));
+    ET_ASSERT(theme.surface() == QColor(QStringLiteral("#FF1D2026")));
+    ET_ASSERT(theme.cardSurface() == QColor(QStringLiteral("#FF262A32")));
+    ET_ASSERT(theme.insetSurface() == QColor(QStringLiteral("#FF303540")));
+    ET_ASSERT(theme.accent() == QColor(QStringLiteral("#FF2DD4BF")));
+
+    // Light theme: FlClash 4-level neutral surfaces + EasyTier emerald teal (#0D9488)
+    theme.update(et::ThemeData::fromAppearance(QStringLiteral("zh"), QStringLiteral("light"), QJsonObject{}));
+    ET_ASSERT(!theme.dark());
+    ET_ASSERT(theme.page() == QColor(QStringLiteral("#FFECEEF2")));
+    ET_ASSERT(theme.sidebarBackground() == QColor(QStringLiteral("#FFE4E7EC")));
+    ET_ASSERT(theme.surface() == QColor(QStringLiteral("#FFFAFBFD")));
+    ET_ASSERT(theme.cardSurface() == QColor(QStringLiteral("#FFF0F2F6")));
+    ET_ASSERT(theme.insetSurface() == QColor(QStringLiteral("#FFE5E8EE")));
+    ET_ASSERT(theme.accent() == QColor(QStringLiteral("#FF0D9488")));
+
+    // Typography & new FlClash tokens
+    ET_ASSERT(theme.fontSizeCaption() >= 12);
+    ET_ASSERT(theme.fontSizeSmall() >= theme.fontSizeCaption());
+    ET_ASSERT(theme.fontSizeBody() >= theme.fontSizeSmall());
+    ET_ASSERT(theme.fontSizeTitle() >= theme.fontSizeBody());
+    ET_ASSERT(theme.fontSizeHero() >= theme.fontSizeTitle());
+    ET_ASSERT(theme.insetSurface().isValid());
+    ET_ASSERT(theme.hairline().isValid() && theme.hairline().alpha() > 0);
+    ET_ASSERT(theme.accentSoft().isValid() && theme.accentSoft().alpha() > 0);
+    ET_ASSERT(theme.cardShadow().isValid() && theme.cardShadow().alpha() > 0);
+    ET_ASSERT(theme.delayGood().isValid());
+    ET_ASSERT(theme.delayWarn().isValid());
+    ET_ASSERT(theme.delayBad().isValid());
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -550,6 +591,7 @@ int main(int argc, char* argv[])
     testRunningInfoAndVpnPortalJsonParsing();
     testProfileListAndRemoteConfigJsonRoundTrip();
     testAutoBypassModelsAndDecisionEngine();
+    testThemeObjectV040Palette();
     testOptionalLiveFfiParseConfig();
 
     if (g_failures > 0) {

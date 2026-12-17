@@ -17,6 +17,7 @@
 #include <QPointer>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 #include <QVariantMap>
 
 #include <atomic>
@@ -43,6 +44,9 @@ class AppController : public QObject {
     Q_PROPERTY(et::PeerListModel* peerModel READ peerModel CONSTANT)
     Q_PROPERTY(et::EventListModel* eventModel READ eventModel CONSTANT)
     Q_PROPERTY(bool isElevated READ isElevated CONSTANT)
+    Q_PROPERTY(bool hardwareAccelerated READ hardwareAccelerated CONSTANT)
+    Q_PROPERTY(int activeTab READ activeTab WRITE setActiveTab NOTIFY activeTabChanged)
+    Q_PROPERTY(QString toolsSubpage READ toolsSubpage WRITE setToolsSubpage NOTIFY toolsSubpageChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(bool ffiLoaded READ ffiLoaded NOTIFY ffiStateChanged)
     Q_PROPERTY(QString ffiErrorText READ ffiErrorText NOTIFY ffiStateChanged)
@@ -51,6 +55,10 @@ class AppController : public QObject {
     Q_PROPERTY(QString selectedInstanceId READ selectedInstanceId NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap selectedProfile READ selectedProfile NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap selectedRuntime READ selectedRuntime NOTIFY runtimeChanged)
+    Q_PROPERTY(QVariantList txHistory READ txHistory NOTIFY runtimeChanged)
+    Q_PROPERTY(QVariantList rxHistory READ rxHistory NOTIFY runtimeChanged)
+    Q_PROPERTY(QString txRateText READ txRateText NOTIFY runtimeChanged)
+    Q_PROPERTY(QString rxRateText READ rxRateText NOTIFY runtimeChanged)
     Q_PROPERTY(int runningCount READ runningCount NOTIFY networkListChanged)
     Q_PROPERTY(int totalCount READ totalCount NOTIFY networkListChanged)
     Q_PROPERTY(bool remoteMode READ remoteMode NOTIFY remoteStateChanged)
@@ -87,14 +95,23 @@ public:
     EventListModel* eventModel() const { return m_eventModel; }
 
     bool isElevated() const { return m_isElevated; }
+    bool hardwareAccelerated() const { return m_hardwareAccelerated; }
+    int activeTab() const { return m_activeTab; }
+    void setActiveTab(int tabIndex);
+    QString toolsSubpage() const { return m_toolsSubpage; }
+    void setToolsSubpage(const QString& subpage);
     bool busy() const { return m_pendingTasks > 0; }
     bool ffiLoaded() const { return m_ffi.isLoaded(); }
     QString ffiErrorText() const { return m_ffiErrorText; }
-    QString appVersion() const { return QStringLiteral("0.3.0"); }
+    QString appVersion() const { return QStringLiteral("0.4.0"); }
     QString coreVersionText() const;
     QString selectedInstanceId() const { return m_selectedInstanceId; }
     QVariantMap selectedProfile() const;
     QVariantMap selectedRuntime() const;
+    QVariantList txHistory() const { return m_txHistory; }
+    QVariantList rxHistory() const { return m_rxHistory; }
+    QString txRateText() const;
+    QString rxRateText() const;
     int runningCount() const { return m_runningCount; }
     int totalCount() const { return m_networkModel ? m_networkModel->count() : 0; }
     bool remoteMode() const { return m_remoteMode; }
@@ -144,6 +161,7 @@ public:
     Q_INVOKABLE void showWindow();
     Q_INVOKABLE void hideWindow();
     Q_INVOKABLE void setDialogOpen(bool open);
+    Q_INVOKABLE void openPage(int tab, const QString& subpage = QString());
     Q_INVOKABLE void setAutoBypassMode(bool enabled);
     Q_INVOKABLE void saveAutoBypassSettings(const QVariantMap& cfg);
     Q_INVOKABLE void setAutoBypassOverride(const QString& mode);
@@ -152,6 +170,8 @@ public:
     Q_INVOKABLE void addTrustedSsid(const QString& ssid);
 
 signals:
+    void activeTabChanged();
+    void toolsSubpageChanged();
     void busyChanged();
     void ffiStateChanged();
     void selectionChanged();
@@ -207,6 +227,8 @@ private:
     void rebuildNetworkModel();
     void syncSelectedRuntimeModels();
     void applyRuntimeSnapshot(const QMap<QString, NetworkRuntimeInfo>& runtimes, bool remoteConnected, bool legacyRunning);
+    void resetRateHistory();
+    void checkLegacyGuiConflictAsync();
     void setStatus(const QString& message, bool isError);
     void pollRuntimeAsync(bool trackBusy);
     void autoStartEnabledNetworks();
@@ -227,7 +249,10 @@ private:
     QString m_pluginDir;
     QString m_dataDir;
     bool m_standaloneMode = false;
+    bool m_hardwareAccelerated = false;
     bool m_isElevated = false;
+    int m_activeTab = 0;
+    QString m_toolsSubpage;
     bool m_initialized = false;
     bool m_shuttingDown = false;
     bool m_shutdownDone = false;
@@ -243,6 +268,15 @@ private:
     QString m_ffiErrorText;
     QString m_selectedInstanceId;
     QString m_statusMessage = QStringLiteral("就绪");
+
+    QVariantList m_txHistory;
+    QVariantList m_rxHistory;
+    QString m_lastRateInstanceKey;
+    qint64 m_lastRateSampleMs = 0;
+    quint64 m_lastRateTxBytes = 0;
+    quint64 m_lastRateRxBytes = 0;
+    double m_lastTxBytesPerSec = 0.0;
+    double m_lastRxBytesPerSec = 0.0;
 
     ThemeObject* m_theme = nullptr;
     NetworkListModel* m_networkModel = nullptr;

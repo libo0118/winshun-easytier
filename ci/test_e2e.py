@@ -32,6 +32,8 @@ BAD_STDERR_TOKENS = (
     "component is not ready",
     "invalid property assignment",
     "failed to load",
+    "cannot assign",
+    "unable to assign",
 )
 
 IGNORED_OFFSCREEN_STDERR = (
@@ -265,9 +267,20 @@ def run_e2e(exe_path: Path, qt_dir: Path, repo_root: Path, ffi_dir: Path | None 
 
             settings_res = harness.request("showSettings", {})
             assert settings_res == {}, f"Expected {{}} from showSettings, got {settings_res}"
-            time.sleep(0.8)
+            time.sleep(1.0)
             assert harness.proc.poll() is None, (
                 f"Process crashed/exited after showSettings (returncode={harness.proc.returncode})"
+            )
+
+            # Verify inspect-net action keeps Loader window alive cleanly
+            act_res = harness.request("action", {
+                "action": "default",
+                "item": {"id": "inspect-net:et-ci-smoke"},
+            })
+            assert isinstance(act_res, dict) and "effects" in act_res, act_res
+            time.sleep(0.3)
+            assert harness.proc.poll() is None, (
+                f"Process crashed/exited after inspect-net action (returncode={harness.proc.returncode})"
             )
 
             harness.notify("appearance", {

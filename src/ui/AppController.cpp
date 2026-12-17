@@ -49,6 +49,38 @@ bool isWindowsPlatform()
     return QGuiApplication::platformName().compare(QLatin1String("windows"), Qt::CaseInsensitive) == 0;
 }
 
+constexpr int kRateHistoryCapacity = 24;
+
+bool detectHardwareAccelerated()
+{
+    const QString backend = qEnvironmentVariable("QT_QUICK_BACKEND").trimmed();
+    if (backend.compare(QLatin1String("software"), Qt::CaseInsensitive) == 0) {
+        return false;
+    }
+    const QString qpa = qEnvironmentVariable("QT_QPA_PLATFORM").trimmed();
+    if (qpa.compare(QLatin1String("offscreen"), Qt::CaseInsensitive) == 0) {
+        return false;
+    }
+    return QGuiApplication::platformName().compare(QLatin1String("offscreen"), Qt::CaseInsensitive) != 0;
+}
+
+QString formatHumanRate(double bytesPerSec)
+{
+    if (bytesPerSec <= 0.0) {
+        return QStringLiteral("0 B/s");
+    }
+    if (bytesPerSec < 1024.0) {
+        return QStringLiteral("%1 B/s").arg(qRound64(bytesPerSec));
+    }
+    if (bytesPerSec < 1024.0 * 1024.0) {
+        return QStringLiteral("%1 KB/s").arg(bytesPerSec / 1024.0, 0, 'f', 1);
+    }
+    if (bytesPerSec < 1024.0 * 1024.0 * 1024.0) {
+        return QStringLiteral("%1 MB/s").arg(bytesPerSec / (1024.0 * 1024.0), 0, 'f', 2);
+    }
+    return QStringLiteral("%1 GB/s").arg(bytesPerSec / (1024.0 * 1024.0 * 1024.0), 0, 'f', 2);
+}
+
 bool isCurrentProcessElevated()
 {
     HANDLE token = nullptr;
@@ -191,6 +223,7 @@ AppController::AppController(
     , m_protocol(protocol)
     , m_dataDir(std::move(dataDir))
     , m_standaloneMode(standaloneMode)
+    , m_hardwareAccelerated(detectHardwareAccelerated())
     , m_isElevated(isCurrentProcessElevated())
     , m_theme(new ThemeObject(this))
     , m_networkModel(new NetworkListModel(this))
@@ -199,6 +232,13 @@ AppController::AppController(
     , m_pollTimer(new QTimer(this))
     , m_uiReleaseTimer(new QTimer(this))
 {
+    m_txHistory.reserve(kRateHistoryCapacity);
+    m_rxHistory.reserve(kRateHistoryCapacity);
+    for (int i = 0; i < kRateHistoryCapacity; ++i) {
+        m_txHistory.append(0.0);
+        m_rxHistory.append(0.0);
+    }
+
     m_uiReleaseTimer->setSingleShot(true);
     m_uiReleaseTimer->setInterval(1500);
     connect(m_uiReleaseTimer, &QTimer::timeout, this, &AppController::releaseWindowResources);
@@ -230,16 +270,19 @@ AppController::AppController(
 
     m_pollTimer->setInterval(2000);
     connect(m_pollTimer, &QTimer::timeout, this, [this]() {
-        if (m_shuttingDown || !m_ffi.isLoaded() || m_pollInFlight.load(std::memory_order_acquire)) {
+        if (m_shuttingDown || !m_window || !m_window->isVisible()) {
+            if (m_pollTimer && m_pollTimer->isActive()) {
+                m_pollTimer->stop();
+            }
             return;
         }
-        const bool windowVisible = m_window && m_window->isVisible();
-        const bool shouldPoll = windowVisible
-            || m_runningCount > 0
-            || m_remoteMode
-            || (m_remoteConfig.enabled && !m_autoBypassStandby)
-            || !m_runtimes.isEmpty();
-        if (shouldPoll) {
+        if (!m_ffi.isLoaded() || m_pollInFlight.load(std::memory_order_acquire)) {
+            return;
+        }
+        const bool tabNeedsPoll = (m_activeTab == 0)
+            || (m_activeTab == 1)
+            || (m_activeTab == 3 && m_toolsSubpage == QLatin1String("events"));
+        if (tabNeedsPoll) {
             pollRuntimeAsync(false);
         }
     });
@@ -280,8 +323,6 @@ AppController::AppController(
         emit settingsChanged();
         m_initialized = true;
         startShowTriggerWatch();
-        m_pollTimer->start();
-        checkLegacyGuiConflict();
         syncNetworkWatcherState();
         if (m_autoBypass.enabled) {
             evaluateAutoBypassAsync(false, false);
@@ -440,6 +481,11 @@ bool AppController::ensureWindow()
     }
     m_window->setIcon(QIcon(QStringLiteral(":/et/icon.png")));
     applyWindowChrome(m_window.data(), m_theme->data());
+    connect(m_window.data(), &QWindow::visibleChanged, this, [this](bool visible) {
+        if (!visible && m_pollTimer && m_pollTimer->isActive()) {
+            m_pollTimer->stop();
+        }
+    });
     return true;
 }
 
@@ -447,9 +493,6 @@ void AppController::showWindow()
 {
     if (m_uiReleaseTimer && m_uiReleaseTimer->isActive()) {
         m_uiReleaseTimer->stop();
-    }
-    if (m_pollTimer) {
-        m_pollTimer->setInterval(2000);
     }
     const bool hadWindow = (m_window != nullptr);
     if (!ensureWindow()) {
@@ -467,7 +510,16 @@ void AppController::showWindow()
         m_window->raise();
         m_window->requestActivate();
     }
-    refreshNow();
+    if (m_pollTimer) {
+        m_pollTimer->setInterval(2000);
+        if (!m_pollTimer->isActive()) {
+            m_pollTimer->start();
+        }
+    }
+    checkLegacyGuiConflictAsync();
+    if (m_ffi.isLoaded()) {
+        pollRuntimeAsync(false);
+    }
 }
 
 void AppController::hideWindow()
@@ -478,8 +530,8 @@ void AppController::hideWindow()
     if (m_window) {
         m_window->hide();
     }
-    if (m_pollTimer) {
-        m_pollTimer->setInterval(15000);
+    if (m_pollTimer && m_pollTimer->isActive()) {
+        m_pollTimer->stop();
     }
     if (!m_standaloneMode && !m_shuttingDown && m_uiReleaseTimer) {
         m_uiReleaseTimer->start();
@@ -513,6 +565,105 @@ void AppController::setDialogOpen(bool open)
     }
     m_dialogOpen = open;
     emit dialogOpenChanged();
+}
+
+void AppController::setActiveTab(int tabIndex)
+{
+    const int clamped = qBound(0, tabIndex, 3);
+    if (m_activeTab == clamped) {
+        return;
+    }
+    m_activeTab = clamped;
+    emit activeTabChanged();
+
+    const bool windowVisible = m_window && m_window->isVisible();
+    if (windowVisible && m_ffi.isLoaded()
+        && (clamped == 0 || clamped == 1 || (clamped == 3 && m_toolsSubpage == QLatin1String("events")))) {
+        pollRuntimeAsync(false);
+    }
+}
+
+void AppController::setToolsSubpage(const QString& subpage)
+{
+    const QString norm = subpage.trimmed().toLower();
+    const QString clean = (norm == QLatin1String("bypass")
+        || norm == QLatin1String("remote")
+        || norm == QLatin1String("events"))
+        ? norm
+        : QString();
+    if (m_toolsSubpage == clean) {
+        return;
+    }
+    m_toolsSubpage = clean;
+    emit toolsSubpageChanged();
+
+    if (m_window && m_window->isVisible() && m_activeTab == 3
+        && clean == QLatin1String("events") && m_ffi.isLoaded()) {
+        pollRuntimeAsync(false);
+    }
+}
+
+void AppController::openPage(int tab, const QString& subpage)
+{
+    const int clamped = qBound(0, tab, 3);
+    if (clamped == 3) {
+        setToolsSubpage(subpage);
+    }
+    setActiveTab(clamped);
+}
+
+QString AppController::txRateText() const
+{
+    return formatHumanRate(m_lastTxBytesPerSec);
+}
+
+QString AppController::rxRateText() const
+{
+    return formatHumanRate(m_lastRxBytesPerSec);
+}
+
+void AppController::resetRateHistory()
+{
+    m_lastRateInstanceKey.clear();
+    m_lastRateSampleMs = 0;
+    m_lastRateTxBytes = 0;
+    m_lastRateRxBytes = 0;
+    m_lastTxBytesPerSec = 0.0;
+    m_lastRxBytesPerSec = 0.0;
+    m_txHistory.clear();
+    m_rxHistory.clear();
+    m_txHistory.reserve(kRateHistoryCapacity);
+    m_rxHistory.reserve(kRateHistoryCapacity);
+    for (int i = 0; i < kRateHistoryCapacity; ++i) {
+        m_txHistory.append(0.0);
+        m_rxHistory.append(0.0);
+    }
+}
+
+void AppController::checkLegacyGuiConflictAsync()
+{
+    if (m_shuttingDown) {
+        return;
+    }
+    const QPointer<AppController> self(this);
+    enqueueTask([this, self]() {
+        if (m_workerStopping.load(std::memory_order_acquire)) {
+            return;
+        }
+        const bool running = isLegacyEasyTierGuiRunning();
+        if (m_workerStopping.load(std::memory_order_acquire)) {
+            return;
+        }
+        QMetaObject::invokeMethod(this, [self, running]() {
+            if (!self || self->m_shuttingDown) {
+                return;
+            }
+            if (self->m_legacyGuiRunning != running) {
+                self->m_legacyGuiRunning = running;
+                emit self->runtimeChanged();
+            }
+        }, Qt::QueuedConnection);
+    }, false);
 }
 
 void AppController::startShowTriggerWatch()
@@ -1011,6 +1162,46 @@ void AppController::applyRuntimeSnapshot(
 
     rebuildNetworkModel();
     syncSelectedRuntimeModels();
+
+    const NetworkRuntimeInfo* selRt = runtimeForSelected();
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    if (selRt && selRt->running) {
+        const QString key = m_selectedInstanceId;
+        const qint64 dtMs = nowMs - m_lastRateSampleMs;
+        if (!key.isEmpty() && m_lastRateInstanceKey == key && m_lastRateSampleMs > 0
+            && dtMs >= 200
+            && selRt->totalTxBytes >= m_lastRateTxBytes
+            && selRt->totalRxBytes >= m_lastRateRxBytes) {
+            const double dtSec = static_cast<double>(dtMs) / 1000.0;
+            m_lastTxBytesPerSec = static_cast<double>(selRt->totalTxBytes - m_lastRateTxBytes) / dtSec;
+            m_lastRxBytesPerSec = static_cast<double>(selRt->totalRxBytes - m_lastRateRxBytes) / dtSec;
+        } else {
+            m_lastTxBytesPerSec = 0.0;
+            m_lastRxBytesPerSec = 0.0;
+        }
+        m_lastRateInstanceKey = key;
+        m_lastRateSampleMs = nowMs;
+        m_lastRateTxBytes = selRt->totalTxBytes;
+        m_lastRateRxBytes = selRt->totalRxBytes;
+    } else {
+        m_lastTxBytesPerSec = 0.0;
+        m_lastRxBytesPerSec = 0.0;
+        m_lastRateInstanceKey.clear();
+        m_lastRateSampleMs = 0;
+        m_lastRateTxBytes = 0;
+        m_lastRateRxBytes = 0;
+    }
+
+    if (m_txHistory.size() >= kRateHistoryCapacity) {
+        m_txHistory.removeFirst();
+    }
+    m_txHistory.append(m_lastTxBytesPerSec / 1024.0);
+
+    if (m_rxHistory.size() >= kRateHistoryCapacity) {
+        m_rxHistory.removeFirst();
+    }
+    m_rxHistory.append(m_lastRxBytesPerSec / 1024.0);
+
     emit runtimeChanged();
     if (remoteChanged) {
         emit remoteStateChanged();
@@ -1034,17 +1225,16 @@ void AppController::pollRuntimeAsync(bool trackBusy)
         }
         QMap<QString, NetworkRuntimeInfo> runtimes = collectParsedRuntimes(m_ffi);
         const bool remoteConn = m_ffi.isConfigServerConnected();
-        const bool legacyRun = isLegacyEasyTierGuiRunning();
         m_pollInFlight.store(false, std::memory_order_release);
 
         if (m_workerStopping.load(std::memory_order_acquire)) {
             return;
         }
-        QMetaObject::invokeMethod(this, [self, runtimes = std::move(runtimes), remoteConn, legacyRun, trackBusy]() {
+        QMetaObject::invokeMethod(this, [self, runtimes = std::move(runtimes), remoteConn, trackBusy]() {
             if (!self || self->m_shuttingDown) {
                 return;
             }
-            self->applyRuntimeSnapshot(runtimes, remoteConn, legacyRun);
+            self->applyRuntimeSnapshot(runtimes, remoteConn, self->m_legacyGuiRunning);
             if (trackBusy) {
                 self->endTask();
             }
@@ -1205,6 +1395,7 @@ void AppController::selectNetwork(const QString& instanceId)
     }
     m_selectedInstanceId = target;
     m_networkModel->setSelectedInstanceId(m_selectedInstanceId);
+    resetRateHistory();
     syncSelectedRuntimeModels();
     emit selectionChanged();
     emit runtimeChanged();
@@ -1227,10 +1418,12 @@ void AppController::createNetwork()
         emit autoBypassChanged();
     }
     m_selectedInstanceId = p.instanceId;
+    resetRateHistory();
     rebuildNetworkModel();
     syncSelectedRuntimeModels();
     emit selectionChanged();
     emit runtimeChanged();
+    setActiveTab(2);
     emit openConfigTabRequested();
     setStatus(QStringLiteral("已新建组网配置: %1").arg(p.instanceName), false);
 }
@@ -1779,6 +1972,7 @@ void AppController::importTomlFile()
     }
     const QString content = QString::fromUtf8(file.readAll());
     if (importTomlText(content, false)) {
+        setActiveTab(2);
         emit openConfigTabRequested();
     }
 }
@@ -2344,7 +2538,6 @@ void AppController::refreshNow()
     if (m_shuttingDown) {
         return;
     }
-    checkLegacyGuiConflict();
     if (m_ffi.isLoaded()) {
         pollRuntimeAsync(false);
     }
@@ -2658,8 +2851,7 @@ void AppController::handleInitialize(const QJsonValue& id, const QJsonObject& pa
     }
 
     startShowTriggerWatch();
-    m_pollTimer->start();
-    checkLegacyGuiConflict();
+    checkLegacyGuiConflictAsync();
     syncNetworkWatcherState();
     if (m_autoBypass.enabled) {
         evaluateAutoBypassAsync(false, false);
@@ -2758,6 +2950,7 @@ void AppController::handleAction(const QJsonValue& id, const QJsonObject& params
     if (act == QLatin1String("open-autobypass") || itemId == QLatin1String("open-autobypass")) {
         QMetaObject::invokeMethod(this, [this]() {
             setAutoBypassMode(true);
+            openPage(3, QStringLiteral("bypass"));
             showWindow();
         }, Qt::QueuedConnection);
         replyEffects({hideEffect()});

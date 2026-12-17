@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(EasyTierPlugin VERSION 0.3.0 LANGUAGES CXX)
+project(EasyTierPlugin VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -88,15 +88,14 @@ qt_add_resources(EasyTierPlugin "et_qml"
     PREFIX "/et"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES
-        qml/MainWindow.qml
+        qml/EtIcon.qml
         qml/UiControls.qml
-        qml/StatusView.qml
+        qml/MainWindow.qml
+        qml/OverviewView.qml
+        qml/PeersView.qml
         qml/ConfigView.qml
-        qml/TomlEditorView.qml
-        qml/RemoteServerView.qml
-        qml/AutoBypassView.qml
+        qml/ToolsView.qml
         qml/VpnPortalDialog.qml
-        qml/AboutDialog.qml
 )
 
 option(BUILD_TESTS "Build unit tests" ON)
